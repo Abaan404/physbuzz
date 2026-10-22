@@ -14,3 +14,6 @@ imgui.ini
 # direnv
 .direnv
 .envrc
+
+# vk layer configs (vkconfig-gui)
+vk_layer_settings.txt
