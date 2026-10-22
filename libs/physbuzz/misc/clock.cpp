@@ -4,26 +4,26 @@
 
 namespace Physbuzz {
 
-Clock::Clock(Scene *scene)
-    : System<>(scene) {
+Clock::Clock() {
     m_Init = std::chrono::steady_clock::now();
     m_Prev = m_Init;
 }
 
-std::uint32_t Clock::getTime() const {
+Clock::Duration Clock::getTime() const {
     auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration_cast<std::chrono::microseconds>(now - m_Init).count();
+    return now - m_Init;
 }
 
-std::uint32_t Clock::getDelta() const {
-    return std::chrono::duration_cast<std::chrono::microseconds>(m_Delta).count();
+Clock::Duration Clock::getDelta() const {
+    return m_Delta;
 }
 
-void Clock::tick() {
-    ZoneScopedN("Clock/Tick");
+Clock::Duration Clock::tick() {
     auto now = std::chrono::steady_clock::now();
     m_Delta = now - m_Prev;
     m_Prev = now;
+
+    return m_Delta;
 }
 
 } // namespace Physbuzz

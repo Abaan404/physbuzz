@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../ecs/system.hpp"
+#include "../misc/clock.hpp"
 #include "../render/defines.hpp"
 #include "components/rigidbody.hpp"
 
@@ -9,7 +10,7 @@ namespace Physbuzz {
 class Dynamics : public System<TransformComponent, RigidBodyComponent> {
   public:
     struct Info {
-        float deltaTime = 0.0f;
+        Clock::Duration deltaTime = std::chrono::duration<int, std::milli>(10);
         glm::vec3 gravity = {0.0f, 0.0f, 0.0f};
     };
 
@@ -19,9 +20,12 @@ class Dynamics : public System<TransformComponent, RigidBodyComponent> {
     void tick();
 
   private:
-    void tickMotion(ObjectID object, float deltaTime) const;
-
     Info m_Info;
+
+    Clock m_Clock;
+    Clock::Duration m_AccumulatedTime = {};
+
+    void tickMotion(ObjectID object, float deltaTime) const;
 };
 
 } // namespace Physbuzz

@@ -41,7 +41,7 @@ void ObjectList::draw() {
         } else {
             m_Scene->createSystem<Physbuzz::Dynamics>(
                 Physbuzz::Dynamics::Info{
-                    .deltaTime = 1.0f / 60.0f,
+                    .deltaTime = std::chrono::duration_cast<Physbuzz::Clock::Duration>(std::chrono::duration<float>(1.0f / 60.0f)),
                     .gravity = {0.0f, -980.0f, 0.0f},
                 });
         }

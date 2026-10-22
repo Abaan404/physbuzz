@@ -23,7 +23,6 @@
 #include <physbuzz/graphics/pipeline.hpp>
 #include <physbuzz/graphics/renderer.hpp>
 #include <physbuzz/graphics/transfer.hpp>
-#include <physbuzz/misc/clock.hpp>
 #include <physbuzz/misc/context.hpp>
 #include <physbuzz/physics/dynamics.hpp>
 #include <physbuzz/render/deferred.hpp>
@@ -317,7 +316,6 @@ void Game::build() {
         });
 
     Physbuzz::App::GScene.createSystem<Physbuzz::InputEvents>(window);
-    Physbuzz::App::GScene.createSystem<Physbuzz::Clock>();
     Physbuzz::App::GScene.createSystem<InterfaceManager>();
 
     std::random_device rd;
@@ -499,7 +497,6 @@ void Game::loop() {
     const std::shared_ptr<Physbuzz::Window> &window = Physbuzz::App::getWindow("main");
 
     while (m_IsRunning && !window->shouldClose()) {
-        Physbuzz::App::GScene.tickSystem<Physbuzz::Clock>();
         Physbuzz::App::GScene.tickSystem<Physbuzz::Dynamics, Collision>();
         Physbuzz::App::GScene.tickSystem<Physbuzz::InputEvents>();
         Physbuzz::App::GScene.tickSystem<Physbuzz::ForwardRenderer, Physbuzz::ShadowRenderer, InterfaceManager, Physbuzz::Renderer>();

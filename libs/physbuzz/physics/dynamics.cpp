@@ -17,22 +17,24 @@ Dynamics::~Dynamics() {}
 void Dynamics::tick() {
     ZoneScopedN("Dynamics/Tick");
 
-    static float time = 0.0f;
-    const float &deltaMicros = m_Scene->getSystem<Clock>()->getDelta();
+    constexpr std::chrono::milliseconds MaxTimeout = std::chrono::duration<int, std::milli>(100);
 
-    if (deltaMicros > 10e3f) {
-        Logger::WARNING("[Dynamics] Max Timeout exceeded, skipping physics frame. ({:.3f}ms since last tick)", deltaMicros / 1e3f);
+    Clock::Duration delta = m_Clock.tick();
+
+    if (delta > MaxTimeout) {
+        Logger::WARNING("[Dynamics] Max Timeout exceeded, skipping physics frame. ({:.3f}ms since last tick)",
+                        std::chrono::duration<float, std::milli>(delta).count());
         return;
     }
 
-    time += deltaMicros / 1e6f;
+    m_AccumulatedTime += delta;
 
-    while (m_Info.deltaTime - time <= 0.0f) {
+    while (m_Info.deltaTime - m_AccumulatedTime <= Clock::Duration::zero()) {
         for (auto &object : m_Objects) {
-            tickMotion(object, m_Info.deltaTime);
+            tickMotion(object, std::chrono::duration<float>(m_Info.deltaTime).count());
         }
 
-        time -= m_Info.deltaTime;
+        m_AccumulatedTime -= m_Info.deltaTime;
     }
 }
 
