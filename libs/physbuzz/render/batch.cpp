@@ -127,8 +127,8 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
 
                         // equivalent to instanceIdx + (submeshIdx * instanceCount + meshOffset) (aka firstInstance)
                         m_InstanceBuffer.emplace_back<InstanceData>({
-                            .model = renderable.transform->getModel(),
-                            .normal = renderable.transform->getNormal(),
+                            .model = renderable.transform->getModel() * submesh.transform,
+                            .normal = renderable.transform->getNormal() * submesh.normalTransform,
                             .materialIdx = context.materialAllocator->query(info.materials[info.submeshMaterialIndices[submeshIdx]]),
                             .bounding = {
                                 .min = aabb.min,

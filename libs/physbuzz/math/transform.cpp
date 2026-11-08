@@ -1,5 +1,7 @@
 #include "transform.hpp"
 
+#include <glm/gtc/matrix_inverse.hpp>
+
 namespace Physbuzz {
 
 Transform::Transform(const Info &info)
@@ -58,7 +60,7 @@ void Transform::update() {
     const glm::mat4 stretch = glm::scale(glm::mat4(1.0f), m_Info.scale);
 
     m_Model = translation * rotation * stretch;
-    m_Normal = glm::transpose(glm::inverse(m_Model));
+    m_Normal = glm::inverseTranspose(m_Model);
 }
 
 } // namespace Physbuzz

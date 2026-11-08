@@ -49,7 +49,7 @@ bool Mesh::build() {
     std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
     std::uint64_t indexSize = m_Info.indexCount * sizeof(Index);
 
-    success &= m_Mesh.build(vertexSize + indexSize);
+    success &= m_Buffer.build(vertexSize + indexSize);
 
     if (!success) {
         destroy();
@@ -62,7 +62,7 @@ bool Mesh::build() {
 bool Mesh::destroy() {
     bool success = true;
 
-    success &= m_Mesh.destroy();
+    success &= m_Buffer.destroy();
 
     return success;
 }
@@ -72,8 +72,8 @@ bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&ind
 
     std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
 
-    success &= batch.add(m_Mesh, std::move(vertices), 0);
-    success &= batch.add(m_Mesh, std::move(indices), vertexSize);
+    success &= batch.add(m_Buffer, std::move(vertices), 0);
+    success &= batch.add(m_Buffer, std::move(indices), vertexSize);
 
     return success;
 }
@@ -81,8 +81,8 @@ bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&ind
 void Mesh::bind(const RenderContext &context) const {
     std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
 
-    context.command.bindVertexBuffers(0, m_Mesh.getData().buffer, {0});
-    context.command.bindIndexBuffer(m_Mesh.getData().buffer, vertexSize, vk::IndexType::eUint32);
+    context.command.bindVertexBuffers(0, m_Buffer.getData().buffer, {0});
+    context.command.bindIndexBuffer(m_Buffer.getData().buffer, vertexSize, vk::IndexType::eUint32);
 }
 
 const Mesh::Info &Mesh::getInfo() const {

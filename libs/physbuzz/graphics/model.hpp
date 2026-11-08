@@ -4,6 +4,7 @@
 #include "descriptors/texture.hpp"
 #include "material.hpp"
 #include "mesh.hpp"
+#include "skeleton.hpp"
 #include <assimp/scene.h>
 #include <filesystem>
 
@@ -32,6 +33,7 @@ class Model {
 
     struct Info {
         Resource<Mesh> mesh;
+        Resource<Skeleton> skeleton;
         std::vector<Resource<Material>> materials;
         std::vector<std::size_t> submeshMaterialIndices;
     };
@@ -50,10 +52,12 @@ class Model {
     };
 
     struct MeshResult {
-        Mesh::Info info;
+        Mesh::Info meshInfo;
+        Skeleton::Info skeletonInfo;
         std::vector<std::size_t> submeshMaterialIndices;
 
         Geometry<Vertex> geometry;
+        std::vector<Skeleton::VertexSkin> skinning;
     };
 
     struct Result {
@@ -73,15 +77,20 @@ class Model {
         std::uint32_t materialIdx;
 
         AABB bounding;
+        glm::mat4 transform;
+
         std::vector<Vertex> vertices;
         std::vector<Index> indices;
+
+        std::vector<Skeleton::VertexSkin> skinning;
+        std::unordered_map<std::string, Skeleton::Joint> jointsByName;
     };
 
     Info m_Info;
 
     MaterialResult processMaterial(const aiMaterial *aimaterial);
     MeshResult processMesh(const aiNode *ainode, const aiScene *aiscene);
-    SubMeshResult processSubMesh(const aiMesh *aimesh, const aiMatrix4x4 &transform);
+    SubMeshResult processSubMesh(const aiMesh *aimesh);
 };
 
 } // namespace Physbuzz
