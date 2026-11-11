@@ -71,6 +71,11 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
         return std::nullopt;
     }
 
+    if (!aiscene->HasMeshes()) {
+        Logger::ERROR("[Model] No mesh found", path.string());
+        return std::nullopt;
+    }
+
     for (std::size_t i = 0; i < aiscene->mNumMaterials; i++) {
         const std::string materialName = std::format("model/{}@{}", i, path.string());
 
@@ -144,28 +149,30 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
             Logger::ERROR("[Model] Failed to write mesh resource {}.", meshName);
             return std::nullopt;
         }
+
+        m_Info.mesh = *meshResource;
+        m_Info.submeshMaterialIndices = result.mesh.submeshMaterialIndices;
     }
 
     const std::string skeletonName = std::format("model/skeleton@{}", path.string());
 
     auto skeletonResource = ResourceRegistry<Skeleton>::get(skeletonName);
 
-    if (!skeletonResource && aiscene->HasSkeletons()) {
+    if (!skeletonResource) {
         skeletonResource = ResourceRegistry<Skeleton>::insert(skeletonName, result.mesh.skeletonInfo);
 
         if (!skeletonResource) {
-            Logger::ERROR("[Model] Failed to build mesh resource {}.", meshName);
+            Logger::ERROR("[Model] Failed to build mesh resource {}.", skeletonName);
             return std::nullopt;
         }
 
-        if (!(*skeletonResource)->write(std::move(result.mesh.skinning), batch)) {
-            Logger::ERROR("[Model] Failed to write mesh resource {}.", meshName);
+        if (!(*skeletonResource)->write(std::move(result.mesh.skins), batch)) {
+            Logger::ERROR("[Model] Failed to write mesh resource {}.", skeletonName);
             return std::nullopt;
         }
+
+        m_Info.skeleton = *skeletonResource;
     }
-
-    m_Info.mesh = *meshResource;
-    m_Info.submeshMaterialIndices = result.mesh.submeshMaterialIndices;
 
     return result;
 }
@@ -252,6 +259,9 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
     std::vector<SubMeshResult> submeshes;
 
+    m_JointCounter = 0;
+    m_JointsByName.clear();
+
     MeshResult result = {
         .meshInfo = {
             .description = &Vertex::Description,
@@ -263,11 +273,23 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
         .geometry = {},
     };
 
-    std::vector<std::pair<const aiNode *, glm::mat4>> stack;
-    stack.emplace_back(root, glm::transpose(glm::make_mat4(&root->mTransformation.a1)));
+    struct Node {
+        int parent;
+        const aiNode *ainode;
+        glm::mat4 transform;
+    };
+
+    std::vector<Node> stack;
+    std::unordered_map<std::string, std::size_t> nodeIdxLookup;
+
+    stack.emplace_back<Node>({
+        .parent = -1,
+        .ainode = root,
+        .transform = glm::transpose(glm::make_mat4(&root->mTransformation.a1)),
+    });
 
     while (!stack.empty()) {
-        auto [ainode, transform] = stack.back();
+        auto [parent, ainode, transform] = stack.back();
         stack.pop_back();
 
         result.meshInfo.submeshes.reserve(result.meshInfo.submeshes.size() + ainode->mNumMeshes);
@@ -287,8 +309,8 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
             result.meshInfo.submeshes.emplace_back<Mesh::SubMesh>({
                 .bounding = submesh.bounding,
-                .transform = transform,
-                .normalTransform = glm::inverseTranspose(transform),
+                // .transform = transform,
+                // .normalTransform = glm::inverseTranspose(transform),
                 .indexCount = static_cast<std::uint32_t>(submesh.indices.size()),
                 .firstIndex = result.meshInfo.indexCount,
                 .vertexOffset = static_cast<std::int32_t>(result.meshInfo.vertexCount),
@@ -298,9 +320,21 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
             result.meshInfo.vertexCount += submesh.vertices.size();
         }
 
+        int nodeIdx = result.skeletonInfo.nodes.size();
+        nodeIdxLookup[ainode->mName.C_Str()] = nodeIdx;
+        result.skeletonInfo.nodes.push_back({
+            .parent = parent,
+            .joint = -1,
+            .transform = glm::transpose(glm::make_mat4(&ainode->mTransformation.a1)),
+        });
+
         for (std::size_t i = ainode->mNumChildren - 1; i < ainode->mNumChildren; i--) {
             const aiNode *child = ainode->mChildren[i];
-            stack.emplace_back(child, transform * glm::transpose(glm::make_mat4(&child->mTransformation.a1)));
+            stack.emplace_back<Node>({
+                .parent = nodeIdx,
+                .ainode = child,
+                .transform = transform * glm::transpose(glm::make_mat4(&child->mTransformation.a1)),
+            });
         }
     }
 
@@ -312,8 +346,19 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
         result.geometry.vertices.insert(result.geometry.vertices.end(), submesh.vertices.begin(), submesh.vertices.end());
         result.geometry.indices.insert(result.geometry.indices.end(), submesh.indices.begin(), submesh.indices.end());
-        result.skinning.insert(result.skinning.end(), submesh.skinning.begin(), submesh.skinning.end());
-        result.skeletonInfo.jointsByName.merge(std::move(submesh.jointsByName));
+        result.skins.insert(result.skins.end(), submesh.skins.begin(), submesh.skins.end());
+    }
+
+    result.skeletonInfo.joints.resize(m_JointsByName.size());
+
+    for (const auto &[name, joint] : m_JointsByName) {
+        std::size_t idx = nodeIdxLookup.at(name);
+        Skeleton::Node &node = result.skeletonInfo.nodes[idx];
+
+        node.joint = joint.id;
+        result.skeletonInfo.joints[joint.id] = {
+            .offset = joint.offset,
+        };
     }
 
     return result;
@@ -325,16 +370,12 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
     SubMeshResult result = {
         .submeshIdx = {},
         .materialIdx = aimesh->mMaterialIndex,
-        .bounding = {},
         .transform = glm::mat4(1.0f),
-        .vertices = {},
-        .indices = {},
-        .skinning = {},
     };
 
     result.vertices.resize(aimesh->mNumVertices);
     result.indices.resize(aimesh->mNumFaces * 3);
-    result.skinning.resize(aimesh->mNumVertices);
+    result.skins.resize(aimesh->mNumVertices);
 
     if (aimesh->HasPositions()) {
         for (std::size_t i = 0; i < aimesh->mNumVertices; ++i) {
@@ -356,38 +397,33 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
 
     if (aimesh->HasTextureCoords(0)) {
         for (std::size_t i = 0; i < aimesh->mNumVertices; ++i) {
-            result.vertices[i].texCoord0 = glm::make_vec3(&aimesh->mTextureCoords[0][i].x);
+            result.vertices[i].texCoord0 = glm::make_vec2(&aimesh->mTextureCoords[0][i].x);
         }
     }
 
     if (aimesh->HasBones()) {
-        int counter = 0;
-
-        for (int i = 0; i < aimesh->mNumBones; ++i) {
-            aiBone *bone = aimesh->mBones[i];
-
+        for (const auto *bone : std::span(aimesh->mBones, aimesh->mNumBones)) {
             int boneId = -1;
             std::string name = bone->mName.C_Str();
 
-            if (!result.jointsByName.contains(name)) {
-                result.jointsByName[name] = {
-                    .id = counter,
+            if (!m_JointsByName.contains(name)) {
+                m_JointsByName[name] = {
+                    .id = m_JointCounter,
                     .offset = glm::transpose(glm::make_mat4(&bone->mOffsetMatrix.a1)),
                 };
 
-                boneId = counter++;
+                boneId = m_JointCounter++;
             } else {
-                boneId = result.jointsByName[name].id;
+                boneId = m_JointsByName[name].id;
             }
 
-            for (std::size_t i = 0; i < bone->mNumWeights; ++i) {
-                const aiVertexWeight &weight = bone->mWeights[i];
+            for (const auto &weight : std::span(bone->mWeights, bone->mNumWeights)) {
+                Skeleton::VertexSkin &skin = result.skins[weight.mVertexId];
 
-                Skeleton::VertexSkin &skinning = result.skinning[weight.mVertexId];
                 for (int id = 0; id < AI_LMW_MAX_WEIGHTS; ++id) {
-                    if (skinning.joints[id] < 0) {
-                        skinning.weights[id] = weight.mWeight;
-                        skinning.joints[id] = boneId;
+                    if (skin.joints[id] < 0) {
+                        skin.weights[id] = weight.mWeight;
+                        skin.joints[id] = boneId;
                         break;
                     }
                 }
@@ -399,7 +435,7 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
         for (std::size_t i = 0; i < aimesh->mNumFaces; ++i) {
             aiFace &face = aimesh->mFaces[i];
 
-            PBZ_ASSERT(face.mNumIndices == 3, "[Model] Invalid number of indices in face for model '{}'");
+            PBZ_ASSERT(face.mNumIndices == 3, "[Model] Invalid number of indices in face.");
 
             result.indices[i * 3] = face.mIndices[0];
             result.indices[i * 3 + 1] = face.mIndices[1];

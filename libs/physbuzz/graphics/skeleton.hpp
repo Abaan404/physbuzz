@@ -15,22 +15,29 @@ class Skeleton {
         std::array<float, 4> weights = {0.0f, 0.0f, 0.0f, 0.0f};
     };
 
+    struct Node {
+        int parent;
+        int joint;
+
+        glm::mat4 transform;
+    };
+
     struct Joint {
-        int id;
         glm::mat4 offset;
     };
 
     struct Info {
-        std::unordered_map<std::string, Joint> jointsByName;
+        std::vector<Node> nodes;
+        std::vector<Joint> joints;
     };
 
     Skeleton(const Info &info);
 
-    bool build();
+    bool build(std::uint32_t vertexLength);
     bool destroy();
 
-    bool write(std::vector<VertexSkin> &&bones, TransferBatch &batch);
-    bool write(std::vector<std::byte> &&bones, TransferBatch &batch);
+    bool write(std::vector<VertexSkin> &&skins, TransferBatch &batch);
+    bool write(std::vector<std::byte> &&skins, TransferBatch &batch);
 
     const Buffer &getBuffer() const;
     const Info &getInfo() const;

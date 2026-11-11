@@ -7,12 +7,12 @@ namespace Physbuzz {
 Skeleton::Skeleton(const Info &info)
     : m_Info(info) {}
 
-bool Skeleton::build() {
+bool Skeleton::build(std::uint32_t vertexLength) {
     bool success = true;
 
-    std::uint64_t boneSize = m_Info.jointsByName.size() * sizeof(VertexSkin);
+    std::uint64_t skinSize = vertexLength * sizeof(VertexSkin);
 
-    success &= m_Buffer.build(boneSize);
+    success &= m_Buffer.build(skinSize);
 
     if (!success) {
         destroy();
@@ -30,16 +30,16 @@ bool Skeleton::destroy() {
     return success;
 }
 
-bool Skeleton::write(std::vector<VertexSkin> &&bones, TransferBatch &batch) {
-    std::vector<std::byte> boneBytes(
-        reinterpret_cast<std::byte *>(bones.data()),
-        reinterpret_cast<std::byte *>(bones.data() + bones.size()));
+bool Skeleton::write(std::vector<VertexSkin> &&skinning, TransferBatch &batch) {
+    std::vector<std::byte> skinsBytes(
+        reinterpret_cast<std::byte *>(skinning.data()),
+        reinterpret_cast<std::byte *>(skinning.data() + skinning.size()));
 
-    return write(std::move(boneBytes), batch);
+    return write(std::move(skinsBytes), batch);
 }
 
-bool Skeleton::write(std::vector<std::byte> &&bones, TransferBatch &batch) {
-    return batch.add(m_Buffer, std::move(bones), 0);
+bool Skeleton::write(std::vector<std::byte> &&skins, TransferBatch &batch) {
+    return batch.add(m_Buffer, std::move(skins), 0);
 }
 
 const Buffer &Skeleton::getBuffer() const {

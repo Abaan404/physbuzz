@@ -34,6 +34,7 @@ class Model {
     struct Info {
         Resource<Mesh> mesh;
         Resource<Skeleton> skeleton;
+
         std::vector<Resource<Material>> materials;
         std::vector<std::size_t> submeshMaterialIndices;
     };
@@ -57,7 +58,7 @@ class Model {
         std::vector<std::size_t> submeshMaterialIndices;
 
         Geometry<Vertex> geometry;
-        std::vector<Skeleton::VertexSkin> skinning;
+        std::vector<Skeleton::VertexSkin> skins;
     };
 
     struct Result {
@@ -72,6 +73,11 @@ class Model {
     const Info &getInfo() const;
 
   private:
+    struct JointResult {
+        int id;
+        glm::mat4 offset;
+    };
+
     struct SubMeshResult {
         std::uint32_t submeshIdx;
         std::uint32_t materialIdx;
@@ -82,11 +88,13 @@ class Model {
         std::vector<Vertex> vertices;
         std::vector<Index> indices;
 
-        std::vector<Skeleton::VertexSkin> skinning;
-        std::unordered_map<std::string, Skeleton::Joint> jointsByName;
+        std::vector<Skeleton::VertexSkin> skins;
     };
 
     Info m_Info;
+
+    int m_JointCounter = 0;
+    std::unordered_map<std::string, JointResult> m_JointsByName;
 
     MaterialResult processMaterial(const aiMaterial *aimaterial);
     MeshResult processMesh(const aiNode *ainode, const aiScene *aiscene);

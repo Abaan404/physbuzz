@@ -60,8 +60,6 @@ class Mesh {
   public:
     struct SubMesh {
         AABB bounding;
-        glm::mat4 transform;
-        glm::mat4 normalTransform;
         std::uint32_t indexCount;
         std::uint32_t firstIndex;
         std::int32_t vertexOffset;
