@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../animations/animation.hpp"
 #include "../resources/registry.hpp"
 #include "descriptors/texture.hpp"
 #include "material.hpp"
@@ -34,6 +35,7 @@ class Model {
     struct Info {
         Resource<Mesh> mesh;
         Resource<Skeleton> skeleton;
+        std::vector<Resource<Animation>> animations;
 
         std::vector<Resource<Material>> materials;
         std::vector<std::size_t> submeshMaterialIndices;
@@ -61,8 +63,13 @@ class Model {
         std::vector<Skeleton::VertexSkin> skins;
     };
 
+    struct AnimationResult {
+        Animation::Info animationInfo;
+    };
+
     struct Result {
         MeshResult mesh;
+        std::vector<AnimationResult> animations;
         std::vector<MaterialResult> materials;
     };
 
@@ -93,9 +100,9 @@ class Model {
 
     Info m_Info;
 
-    int m_JointCounter = 0;
     std::unordered_map<std::string, JointResult> m_JointsByName;
 
+    AnimationResult processAnimation(const aiAnimation *aianimation, const Skeleton::Info &skeleton);
     MaterialResult processMaterial(const aiMaterial *aimaterial);
     MeshResult processMesh(const aiNode *ainode, const aiScene *aiscene);
     SubMeshResult processSubMesh(const aiMesh *aimesh);

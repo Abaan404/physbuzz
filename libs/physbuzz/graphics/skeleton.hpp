@@ -29,6 +29,9 @@ class Skeleton {
     struct Info {
         std::vector<Node> nodes;
         std::vector<Joint> joints;
+
+        std::unordered_map<std::string, std::size_t> nodeIdxByNames;
+        std::unordered_map<std::string, std::size_t> jointIdxByName;
     };
 
     Skeleton(const Info &info);

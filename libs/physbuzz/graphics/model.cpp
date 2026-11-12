@@ -76,6 +76,8 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
         return std::nullopt;
     }
 
+    m_JointsByName.clear();
+
     for (std::size_t i = 0; i < aiscene->mNumMaterials; i++) {
         const std::string materialName = std::format("model/{}@{}", i, path.string());
 
@@ -149,7 +151,9 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
             Logger::ERROR("[Model] Failed to write mesh resource {}.", meshName);
             return std::nullopt;
         }
+    }
 
+    if (meshResource) {
         m_Info.mesh = *meshResource;
         m_Info.submeshMaterialIndices = result.mesh.submeshMaterialIndices;
     }
@@ -162,16 +166,37 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
         skeletonResource = ResourceRegistry<Skeleton>::insert(skeletonName, result.mesh.skeletonInfo);
 
         if (!skeletonResource) {
-            Logger::ERROR("[Model] Failed to build mesh resource {}.", skeletonName);
+            Logger::ERROR("[Model] Failed to build skeleton resource {}.", skeletonName);
             return std::nullopt;
         }
 
         if (!(*skeletonResource)->write(std::move(result.mesh.skins), batch)) {
-            Logger::ERROR("[Model] Failed to write mesh resource {}.", skeletonName);
+            Logger::ERROR("[Model] Failed to write skeleton resource {}.", skeletonName);
             return std::nullopt;
         }
+    }
 
+    if (skeletonResource) {
         m_Info.skeleton = *skeletonResource;
+    }
+
+    for (std::size_t i = 0; i < aiscene->mNumAnimations; i++) {
+        const AnimationResult &animationResult = result.animations.emplace_back<AnimationResult>(processAnimation(aiscene->mAnimations[i], result.mesh.skeletonInfo));
+
+        const std::string animationName = std::format("model/{}_{}@{}", animationResult.animationInfo.name, i, path.string());
+
+        auto animationResource = ResourceRegistry<Animation>::get(animationName);
+
+        if (!animationResource) {
+            animationResource = ResourceRegistry<Animation>::insert(animationName, {animationResult.animationInfo});
+
+            if (!animationResource) {
+                Logger::ERROR("[Model] Failed to build animation resource {}.", animationName);
+                return std::nullopt;
+            }
+        }
+
+        m_Info.animations.emplace_back(*animationResource);
     }
 
     return result;
@@ -179,6 +204,53 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
 
 const Model::Info &Model::getInfo() const {
     return m_Info;
+}
+
+Model::AnimationResult Model::processAnimation(const aiAnimation *aianimation, const Skeleton::Info &skeleton) {
+    AnimationResult result;
+
+    result.animationInfo = {
+        .name = aianimation->mName.C_Str(),
+        .duration = aianimation->mDuration,
+        .ticksPerSecond = aianimation->mTicksPerSecond,
+    };
+
+    result.animationInfo.channels.reserve(aianimation->mNumChannels);
+    result.animationInfo.channelByNodeIdx.assign(skeleton.nodes.size(), -1);
+
+    for (std::size_t i = 0; i < aianimation->mNumChannels; i++) {
+        aiNodeAnim *channel = aianimation->mChannels[i];
+
+        std::string boneName = channel->mNodeName.C_Str();
+        if (!skeleton.nodeIdxByNames.contains(boneName)) {
+            Logger::WARNING("[Model] Animation {} requires non-existent node {}.", result.animationInfo.name, boneName);
+            continue;
+        }
+
+        Animation::Channel &channelResult = result.animationInfo.channels.emplace_back<Animation::Channel>({
+            .node = static_cast<int>(skeleton.nodeIdxByNames.at(boneName)),
+        });
+
+        result.animationInfo.channelByNodeIdx[channelResult.node] = result.animationInfo.channels.size() - 1;
+
+        channelResult.positions.reserve(channel->mNumPositionKeys);
+        for (const auto &key : std::span(channel->mPositionKeys, channel->mNumPositionKeys)) {
+            channelResult.positions.emplace_back(key.mTime, glm::make_vec3(&key.mValue.x));
+        }
+
+        channelResult.rotations.reserve(channel->mNumRotationKeys);
+        for (const auto &key : std::span(channel->mRotationKeys, channel->mNumRotationKeys)) {
+            // make_quat doesnt work since aiQuaternion stores comp as {w x y z}
+            channelResult.rotations.emplace_back(key.mTime, glm::quat(key.mValue.w, key.mValue.x, key.mValue.y, key.mValue.z));
+        }
+
+        channelResult.scales.reserve(channel->mNumScalingKeys);
+        for (const auto &key : std::span(channel->mScalingKeys, channel->mNumScalingKeys)) {
+            channelResult.scales.emplace_back(key.mTime, glm::make_vec3(&key.mValue.x));
+        }
+    }
+
+    return result;
 }
 
 Model::MaterialResult Model::processMaterial(const aiMaterial *aimaterial) {
@@ -259,9 +331,6 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
     std::vector<SubMeshResult> submeshes;
 
-    m_JointCounter = 0;
-    m_JointsByName.clear();
-
     MeshResult result = {
         .meshInfo = {
             .description = &Vertex::Description,
@@ -273,23 +342,11 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
         .geometry = {},
     };
 
-    struct Node {
-        int parent;
-        const aiNode *ainode;
-        glm::mat4 transform;
-    };
-
-    std::vector<Node> stack;
-    std::unordered_map<std::string, std::size_t> nodeIdxLookup;
-
-    stack.emplace_back<Node>({
-        .parent = -1,
-        .ainode = root,
-        .transform = glm::transpose(glm::make_mat4(&root->mTransformation.a1)),
-    });
+    std::vector<std::tuple<int, const aiNode *>> stack;
+    stack.emplace_back(-1, root);
 
     while (!stack.empty()) {
-        auto [parent, ainode, transform] = stack.back();
+        auto [parent, ainode] = stack.back();
         stack.pop_back();
 
         result.meshInfo.submeshes.reserve(result.meshInfo.submeshes.size() + ainode->mNumMeshes);
@@ -298,13 +355,6 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
             aiMesh *aimesh = aiscene->mMeshes[ainode->mMeshes[i]];
             SubMeshResult &submesh = submeshes.emplace_back(processSubMesh(aimesh));
 
-            AABB::Info aabb = {};
-            for (const auto &vertex : submesh.vertices) {
-                aabb.min = glm::min(vertex.position, aabb.min);
-                aabb.max = glm::max(vertex.position, aabb.max);
-            }
-
-            submesh.bounding = {aabb};
             submesh.submeshIdx = submeshes.size() - 1;
 
             result.meshInfo.submeshes.emplace_back<Mesh::SubMesh>({
@@ -321,8 +371,8 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
         }
 
         int nodeIdx = result.skeletonInfo.nodes.size();
-        nodeIdxLookup[ainode->mName.C_Str()] = nodeIdx;
-        result.skeletonInfo.nodes.push_back({
+        result.skeletonInfo.nodeIdxByNames[ainode->mName.C_Str()] = nodeIdx;
+        result.skeletonInfo.nodes.emplace_back<Skeleton::Node>({
             .parent = parent,
             .joint = -1,
             .transform = glm::transpose(glm::make_mat4(&ainode->mTransformation.a1)),
@@ -330,11 +380,7 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
         for (std::size_t i = ainode->mNumChildren - 1; i < ainode->mNumChildren; i--) {
             const aiNode *child = ainode->mChildren[i];
-            stack.emplace_back<Node>({
-                .parent = nodeIdx,
-                .ainode = child,
-                .transform = transform * glm::transpose(glm::make_mat4(&child->mTransformation.a1)),
-            });
+            stack.emplace_back(nodeIdx, child);
         }
     }
 
@@ -352,10 +398,11 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
     result.skeletonInfo.joints.resize(m_JointsByName.size());
 
     for (const auto &[name, joint] : m_JointsByName) {
-        std::size_t idx = nodeIdxLookup.at(name);
+        std::size_t idx = result.skeletonInfo.nodeIdxByNames.at(name);
         Skeleton::Node &node = result.skeletonInfo.nodes[idx];
 
         node.joint = joint.id;
+        result.skeletonInfo.jointIdxByName[name] = joint.id;
         result.skeletonInfo.joints[joint.id] = {
             .offset = joint.offset,
         };
@@ -381,6 +428,15 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
         for (std::size_t i = 0; i < aimesh->mNumVertices; ++i) {
             result.vertices[i].position = glm::make_vec3(&aimesh->mVertices[i].x);
         }
+
+        AABB::Info aabb = {};
+
+        for (const auto &vertex : result.vertices) {
+            aabb.min = glm::min(vertex.position, aabb.min);
+            aabb.max = glm::max(vertex.position, aabb.max);
+        }
+
+        result.bounding = {aabb};
     }
 
     if (aimesh->HasNormals()) {
@@ -407,12 +463,12 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
             std::string name = bone->mName.C_Str();
 
             if (!m_JointsByName.contains(name)) {
+                boneId = m_JointsByName.size() - 1;
+
                 m_JointsByName[name] = {
-                    .id = m_JointCounter,
+                    .id = boneId,
                     .offset = glm::transpose(glm::make_mat4(&bone->mOffsetMatrix.a1)),
                 };
-
-                boneId = m_JointCounter++;
             } else {
                 boneId = m_JointsByName[name].id;
             }
@@ -420,10 +476,10 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
             for (const auto &weight : std::span(bone->mWeights, bone->mNumWeights)) {
                 Skeleton::VertexSkin &skin = result.skins[weight.mVertexId];
 
-                for (int id = 0; id < AI_LMW_MAX_WEIGHTS; ++id) {
-                    if (skin.joints[id] < 0) {
-                        skin.weights[id] = weight.mWeight;
-                        skin.joints[id] = boneId;
+                for (int slot = 0; slot < AI_LMW_MAX_WEIGHTS; ++slot) {
+                    if (skin.joints[slot] < 0) {
+                        skin.weights[slot] = weight.mWeight;
+                        skin.joints[slot] = boneId;
                         break;
                     }
                 }
