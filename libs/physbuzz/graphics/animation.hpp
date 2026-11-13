@@ -11,7 +11,17 @@ class Model;
 class Animation {
   public:
     template <typename T>
-    using Key = std::tuple<double, T>;
+    struct Key {
+        float timestamp;
+        T value;
+    };
+
+    template <typename T>
+    struct Segment {
+        float factor;
+        Key<T> prev;
+        Key<T> next;
+    };
 
     struct Channel {
         int node = -1;
@@ -37,12 +47,19 @@ class Animation {
     bool destroy();
 
     std::vector<glm::mat4> interpolate(float deltaTime) const;
-    glm::mat4 interpolate(std::uint32_t nodeId, float deltaTime) const;
+    glm::mat4 interpolate(const Channel &channel, float deltaTime) const;
 
     const Info &getInfo() const;
 
   private:
     Info m_Info;
+
+    template <typename T>
+    Segment<T> findSegment(const std::vector<Key<T>> &keys, float deltaTime) const;
+
+    glm::mat4 interpolatePosition(const Channel &channel, float deltaTime) const;
+    glm::mat4 interpolateRotation(const Channel &channel, float deltaTime) const;
+    glm::mat4 interpolateScale(const Channel &channel, float deltaTime) const;
 };
 
 template <>

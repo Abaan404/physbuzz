@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../animations/animation.hpp"
 #include "../resources/registry.hpp"
+#include "animation.hpp"
 #include "descriptors/texture.hpp"
 #include "material.hpp"
 #include "mesh.hpp"
