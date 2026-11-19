@@ -2,8 +2,137 @@
 
 #include "../resources/registry.hpp"
 #include <tracy/Tracy.hpp>
+#include <unordered_map>
 
 namespace Physbuzz {
+
+template <>
+void Barriers::writeBarrier<DynamicBuffer>(const Resource<DynamicBuffer> &resource, const Barriers::Result<DynamicBuffer> &prev, const Barriers::Result<DynamicBuffer> &next) {
+    m_BufferBarriers.emplace_back(std::make_tuple(
+        vk::BufferMemoryBarrier2{
+            .srcStageMask = prev.flags.stage,
+            .srcAccessMask = prev.flags.access,
+            .dstStageMask = next.flags.stage,
+            .dstAccessMask = next.flags.access,
+            .offset = 0,
+            .size = vk::WholeSize,
+        },
+        resource));
+}
+
+template <>
+void Barriers::writeBarrier<Attachment>(const Resource<Attachment> &resource, const Barriers::Result<Attachment> &prev, const Barriers::Result<Attachment> &next) {
+    // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
+    for (const auto &subresourceRange : next.description.subresourceRanges) {
+        m_AttachmentBarriers.emplace_back(std::make_tuple(
+            vk::ImageMemoryBarrier2{
+                .srcStageMask = prev.flags.stage,
+                .srcAccessMask = prev.flags.access,
+                .dstStageMask = next.flags.stage,
+                .dstAccessMask = next.flags.access,
+                .oldLayout = prev.flags.layout,
+                .newLayout = next.flags.layout,
+                .subresourceRange = subresourceRange,
+            },
+            resource));
+    }
+}
+
+template <>
+void Barriers::writeBarrier<Texture>(const Resource<Texture> &resource, const Barriers::Result<Texture> &prev, const Barriers::Result<Texture> &next) {
+    // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
+    for (const auto &subresourceRange : next.description.subresourceRanges) {
+        m_TextureBarriers.emplace_back(std::make_tuple(
+            vk::ImageMemoryBarrier2{
+                .srcStageMask = prev.flags.stage,
+                .srcAccessMask = prev.flags.access,
+                .dstStageMask = next.flags.stage,
+                .dstAccessMask = next.flags.access,
+                .oldLayout = prev.flags.layout,
+                .newLayout = next.flags.layout,
+                .subresourceRange = subresourceRange,
+            },
+            resource));
+    }
+}
+
+template <>
+void Barriers::writeRuntimeBarrier<DynamicBuffer>(const std::string &runtimeId, const Barriers::Result<DynamicBuffer> &prev, const Barriers::Result<DynamicBuffer> &next) {
+    m_BufferRuntimeBarriers[runtimeId].emplace_back<vk::BufferMemoryBarrier2>({
+        .srcStageMask = prev.flags.stage,
+        .srcAccessMask = prev.flags.access,
+        .dstStageMask = next.flags.stage,
+        .dstAccessMask = next.flags.access,
+        .offset = 0,
+        .size = vk::WholeSize,
+    });
+}
+
+template <>
+void Barriers::writeRuntimeBarrier<Attachment>(const std::string &runtimeId, const Barriers::Result<Attachment> &prev, const Barriers::Result<Attachment> &next) {
+    // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
+    for (const auto &subresourceRange : next.description.subresourceRanges) {
+        m_AttachmentRuntimeBarriers[runtimeId].emplace_back<vk::ImageMemoryBarrier2>({
+            .srcStageMask = prev.flags.stage,
+            .srcAccessMask = prev.flags.access,
+            .dstStageMask = next.flags.stage,
+            .dstAccessMask = next.flags.access,
+            .oldLayout = prev.flags.layout,
+            .newLayout = next.flags.layout,
+            .subresourceRange = subresourceRange,
+        });
+    }
+}
+
+template <>
+void Barriers::writeRuntimeBarrier<Texture>(const std::string &runtimeId, const Barriers::Result<Texture> &prev, const Barriers::Result<Texture> &next) {
+    // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
+    for (const auto &subresourceRange : next.description.subresourceRanges) {
+        m_TextureRuntimeBarriers[runtimeId].emplace_back<vk::ImageMemoryBarrier2>({
+            .srcStageMask = prev.flags.stage,
+            .srcAccessMask = prev.flags.access,
+            .dstStageMask = next.flags.stage,
+            .dstAccessMask = next.flags.access,
+            .oldLayout = prev.flags.layout,
+            .newLayout = next.flags.layout,
+            .subresourceRange = subresourceRange,
+        });
+    }
+}
+
+void Barriers::apply(const RenderContext &context, const RenderNode::RuntimeAssociations &runtimeAssociations) const {
+    std::vector<vk::BufferMemoryBarrier2> bufferBarriers;
+    std::vector<vk::ImageMemoryBarrier2> imageBarriers;
+
+    bufferBarriers.reserve(m_BufferBarriers.size());
+    imageBarriers.reserve(m_AttachmentBarriers.size() + m_TextureBarriers.size());
+
+    for (const auto &[barrier, buffer] : m_BufferBarriers) {
+        vk::BufferMemoryBarrier2 &elem = bufferBarriers.emplace_back(barrier);
+
+        elem.buffer = buffer->getRingData()[context.frameInFlight].buffer.getData().buffer;
+    }
+
+    for (const auto &[barrier, attachment] : m_AttachmentBarriers) {
+        vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+
+        elem.image = attachment->getRingData()[context.frameInFlight].image.getData().image;
+    }
+
+    for (const auto &[barrier, texture] : m_TextureBarriers) {
+        vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+
+        elem.image = texture->getData().image.getData().image;
+    }
+
+    context.command.pipelineBarrier2({
+        .dependencyFlags = {},
+        .bufferMemoryBarrierCount = static_cast<std::uint32_t>(bufferBarriers.size()),
+        .pBufferMemoryBarriers = bufferBarriers.data(),
+        .imageMemoryBarrierCount = static_cast<std::uint32_t>(imageBarriers.size()),
+        .pImageMemoryBarriers = imageBarriers.data(),
+    });
+}
 
 RenderGraph::RenderGraph(const Info &info)
     : m_Info(info) {
@@ -49,6 +178,7 @@ void RenderGraph::merge(const RenderGraph &graph) {
     m_ExecutableNodeBarriers.clear();
     m_Resources.buffers.clear();
     m_Resources.attachments.clear();
+    m_Resources.textures.clear();
 }
 
 bool RenderGraph::compile() {
@@ -60,6 +190,7 @@ bool RenderGraph::compile() {
     m_ExecutableNodeBarriers.clear();
     m_Resources.buffers.clear();
     m_Resources.attachments.clear();
+    m_Resources.textures.clear();
 
     setupGraphForResource<DynamicBuffer>();
     setupGraphForResource<Attachment>();
@@ -119,6 +250,12 @@ bool RenderGraph::compile() {
         m_ExecutableNodeBarriers.emplace_back<Barriers>({});
 
         // give invalid functions a noop
+        if (!node.runtimeAssociate) {
+            node.runtimeAssociate = [](const RenderContext &context) {
+                return RenderNode::RuntimeAssociations{};
+            };
+        }
+
         if (!node.prepare) {
             node.prepare = [](const RenderContext &context) {
             };
@@ -130,428 +267,48 @@ bool RenderGraph::compile() {
         }
     }
 
-    std::unordered_map<ResourceID, std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2>> prevBufferBarrier;
+    std::unordered_map<Resource<DynamicBuffer>, Barriers::Result<DynamicBuffer>> bufferTransientBarriers;
+    std::unordered_map<Resource<Attachment>, Barriers::Result<Attachment>> attachmentTransientBarriers;
+    std::unordered_map<Resource<Texture>, Barriers::Result<Texture>> textureTransientBarriers;
 
-    success &= setupBarriersForResource<DynamicBuffer>([&prevBufferBarrier](auto &barriers, const auto &map, const auto &buffer, const auto &desc) {
-        if (!prevBufferBarrier.contains(buffer)) {
-            prevBufferBarrier[buffer] = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
+    std::unordered_map<std::string, Barriers::Result<DynamicBuffer>> bufferTransientRuntimeBarriers;
+    std::unordered_map<std::string, Barriers::Result<Attachment>> attachmentTransientRuntimeBarriers;
+    std::unordered_map<std::string, Barriers::Result<Texture>> textureTransientRuntimeBarriers;
+
+    for (std::size_t i = 0; i < m_ExecutableNodeIds.size(); i++) {
+        const RenderNodeID &id = m_ExecutableNodeIds.at(i);
+        Barriers &barriers = m_ExecutableNodeBarriers.at(i);
+
+        RenderNode &node = m_Nodes.at(id);
+
+        success &= static_cast<bool>(prepareBarriers(node.description.buffers, bufferTransientBarriers, barriers));
+        success &= static_cast<bool>(prepareBarriers(node.description.attachments, attachmentTransientBarriers, barriers));
+        success &= static_cast<bool>(prepareBarriers(node.description.textures, textureTransientBarriers, barriers));
+
+        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.buffers, bufferTransientRuntimeBarriers, barriers));
+        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.attachments, attachmentTransientRuntimeBarriers, barriers));
+        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.textures, textureTransientRuntimeBarriers, barriers));
+
+        if (!success) {
+            Logger::ERROR("[RenderGraph] Failed to prepare barriers for node '{}'", id);
+            return false;
         }
-
-        std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2> nextBufferBarrier = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
-
-        // select pipeline stage flags
-        vk::PipelineStageFlags2 nextStage = {};
-        switch (desc.stage) {
-        case RenderNode::Stage::Indirect:
-            nextStage = vk::PipelineStageFlagBits2::eDrawIndirect;
-            break;
-
-        case RenderNode::Stage::Vertex:
-            nextStage = vk::PipelineStageFlagBits2::eVertexShader;
-            break;
-
-        case RenderNode::Stage::Fragment:
-            nextStage = vk::PipelineStageFlagBits2::eFragmentShader;
-            break;
-
-        case RenderNode::Stage::Compute:
-            nextStage = vk::PipelineStageFlagBits2::eComputeShader;
-            break;
-
-        case RenderNode::Stage::Transfer:
-            nextStage = vk::PipelineStageFlagBits2::eTransfer;
-            break;
-
-        case RenderNode::Stage::Graphics:
-            nextStage = vk::PipelineStageFlagBits2::eAllGraphics;
-            break;
-        }
-
-        // select access flags
-        vk::AccessFlags2 nextAccess = {};
-
-        // read buffers
-        if (map.input.contains(buffer)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-            case RenderNode::Stage::Vertex:
-            case RenderNode::Stage::Fragment:
-            case RenderNode::Stage::Graphics:
-                switch (buffer->getInfo().type) {
-                case DynamicBuffer::Type::Indirect:
-                    nextAccess |= vk::AccessFlagBits2::eIndirectCommandRead;
-                    break;
-
-                case DynamicBuffer::Type::Constant:
-                case DynamicBuffer::Type::ConstantDynamic:
-                    nextAccess |= vk::AccessFlagBits2::eUniformRead;
-                    break;
-
-                case DynamicBuffer::Type::Structured:
-                case DynamicBuffer::Type::StructuredDynamic:
-                    nextAccess |= vk::AccessFlagBits2::eShaderStorageRead;
-                    break;
-                }
-                break;
-            case RenderNode::Stage::Compute:
-                switch (buffer->getInfo().type) {
-                case DynamicBuffer::Type::Constant:
-                case DynamicBuffer::Type::ConstantDynamic:
-                    nextAccess |= vk::AccessFlagBits2::eUniformRead;
-                    break;
-
-                case DynamicBuffer::Type::Indirect:
-                case DynamicBuffer::Type::Structured:
-                case DynamicBuffer::Type::StructuredDynamic:
-                    nextAccess |= vk::AccessFlagBits2::eShaderStorageRead;
-                    break;
-                }
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextAccess |= vk::AccessFlagBits2::eTransferRead;
-                break;
-            }
-        }
-
-        // write buffers
-        if (map.output.contains(buffer)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-            case RenderNode::Stage::Vertex:
-            case RenderNode::Stage::Fragment:
-            case RenderNode::Stage::Graphics:
-            case RenderNode::Stage::Compute:
-                switch (buffer->getInfo().type) {
-                case DynamicBuffer::Type::Constant:
-                case DynamicBuffer::Type::ConstantDynamic:
-                    Logger::ERROR("[RenderGraph] Cannot write to a uniform buffer");
-                    return false;
-
-                case DynamicBuffer::Type::Indirect:
-                case DynamicBuffer::Type::Structured:
-                case DynamicBuffer::Type::StructuredDynamic:
-                    nextAccess |= vk::AccessFlagBits2::eShaderStorageWrite;
-                    break;
-                }
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextAccess |= vk::AccessFlagBits2::eTransferWrite;
-                break;
-            }
-        }
-
-        // assign as next
-        nextBufferBarrier = {nextStage, nextAccess};
-
-        // skip read-on-read hazards
-        auto [_, prevAccess] = prevBufferBarrier.at(buffer);
-
-        bool prevIsRead = !static_cast<bool>(prevAccess & vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite);
-        bool nextIsRead = !static_cast<bool>(nextAccess & vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite);
-
-        if (prevIsRead && nextIsRead) {
-            return true;
-        }
-
-        // store barrier
-        barriers.m_BufferBarriers.emplace_back(std::make_tuple(
-            vk::BufferMemoryBarrier2{
-                .srcStageMask = std::get<0>(prevBufferBarrier.at(buffer)),
-                .srcAccessMask = std::get<1>(prevBufferBarrier.at(buffer)),
-                .dstStageMask = std::get<0>(nextBufferBarrier),
-                .dstAccessMask = std::get<1>(nextBufferBarrier),
-                .offset = 0,
-                .size = vk::WholeSize,
-            },
-            buffer));
-
-        prevBufferBarrier[buffer] = nextBufferBarrier;
-
-        return true;
-    });
-
-    std::unordered_map<ResourceID, std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2>> prevAttachmentBarrier;
-    std::unordered_map<ResourceID, vk::ImageLayout> prevAttachmentLayout;
-
-    success &= setupBarriersForResource<Attachment>([&prevAttachmentBarrier, &prevAttachmentLayout](auto &barriers, const auto &map, const auto &attachment, const auto &desc) {
-        if (!prevAttachmentBarrier.contains(attachment)) {
-            prevAttachmentBarrier[attachment] = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
-        }
-
-        if (!prevAttachmentLayout.contains(attachment)) {
-            prevAttachmentLayout[attachment] = vk::ImageLayout::eUndefined;
-        }
-
-        std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2> nextAttachmentBarrier = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
-
-        // select acces and layout
-        vk::AccessFlags2 nextAccess = {};
-        vk::ImageLayout nextLayout = {};
-        vk::PipelineStageFlags2 nextStage = {};
-
-        // read attachment
-        if (map.input.contains(attachment)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-                Logger::ERROR("[RenderGraph] Cannot use attachment in Indirect stage.");
-                return false;
-
-            case RenderNode::Stage::Vertex:
-            case RenderNode::Stage::Compute:
-                Logger::ERROR("[RenderGraph] Cannot use attachment in Vertex or Compute stage.");
-                return false;
-
-            case RenderNode::Stage::Fragment:
-            case RenderNode::Stage::Graphics:
-                switch (attachment->getInfo().usage) {
-                case Attachment::Usage::Color:
-                    nextAccess |= vk::AccessFlagBits2::eInputAttachmentRead;
-                    break;
-
-                case Attachment::Usage::Depth:
-                case Attachment::Usage::Stencil:
-                case Attachment::Usage::DepthStencil:
-                    nextAccess |= vk::AccessFlagBits2::eDepthStencilAttachmentRead;
-                    break;
-                }
-
-                switch (attachment->getInfo().usage) {
-                case Attachment::Usage::Color:
-                    nextLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eFragmentShader;
-                    break;
-
-                case Attachment::Usage::Depth:
-                    nextLayout = vk::ImageLayout::eDepthReadOnlyOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eFragmentShader;
-                    break;
-
-                case Attachment::Usage::Stencil:
-                    nextLayout = vk::ImageLayout::eStencilReadOnlyOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eFragmentShader;
-                    break;
-
-                case Attachment::Usage::DepthStencil:
-                    nextLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eFragmentShader;
-                    break;
-                }
-
-                if (attachment->getInfo().sampler.getInfo().type != Sampler::Type::None) {
-                    nextLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-                    nextAccess = vk::AccessFlagBits2::eShaderRead;
-                }
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextAccess |= vk::AccessFlagBits2::eTransferRead;
-                nextLayout = vk::ImageLayout::eTransferSrcOptimal;
-                nextStage |= vk::PipelineStageFlagBits2::eTransfer;
-                break;
-            }
-        }
-
-        // write attachment
-        if (map.output.contains(attachment)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-                Logger::ERROR("[RenderGraph] Cannot use attachment in Indirect stage.");
-                return false;
-
-            case RenderNode::Stage::Vertex:
-            case RenderNode::Stage::Compute:
-                Logger::ERROR("[RenderGraph] Cannot use attachment in Vertex or Compute stage.");
-                return false;
-
-            case RenderNode::Stage::Graphics:
-            case RenderNode::Stage::Fragment:
-                switch (attachment->getInfo().usage) {
-                case Attachment::Usage::Color:
-                    nextAccess |= vk::AccessFlagBits2::eColorAttachmentWrite;
-                    break;
-
-                case Attachment::Usage::Depth:
-                case Attachment::Usage::Stencil:
-                case Attachment::Usage::DepthStencil:
-                    nextAccess |= vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-                    break;
-                }
-
-                switch (attachment->getInfo().usage) {
-                case Attachment::Usage::Color:
-                    nextLayout = vk::ImageLayout::eAttachmentOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eColorAttachmentOutput;
-                    break;
-
-                case Attachment::Usage::Depth:
-                    nextLayout = vk::ImageLayout::eDepthAttachmentOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
-                    break;
-
-                case Attachment::Usage::Stencil:
-                    nextLayout = vk::ImageLayout::eStencilAttachmentOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
-                    break;
-
-                case Attachment::Usage::DepthStencil:
-                    nextLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
-                    nextStage |= vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
-                    break;
-                }
-
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextAccess |= vk::AccessFlagBits2::eTransferWrite;
-                nextLayout = vk::ImageLayout::eTransferDstOptimal;
-                nextStage |= vk::PipelineStageFlagBits2::eTransfer;
-                break;
-            }
-        }
-
-        nextAttachmentBarrier = {nextStage, nextAccess};
-
-        // skip read-on-read hazards
-        if (prevAttachmentBarrier.at(attachment) == nextAttachmentBarrier) {
-            return true;
-        }
-
-        for (const auto &subresourceRange : desc.subresourceRanges) {
-            // store barrier
-            barriers.m_AttachmentBarriers.emplace_back(std::make_tuple(
-                vk::ImageMemoryBarrier2{
-                    .srcStageMask = std::get<0>(prevAttachmentBarrier.at(attachment)),
-                    .srcAccessMask = std::get<1>(prevAttachmentBarrier.at(attachment)),
-                    .dstStageMask = std::get<0>(nextAttachmentBarrier),
-                    .dstAccessMask = std::get<1>(nextAttachmentBarrier),
-                    .oldLayout = prevAttachmentLayout[attachment],
-                    .newLayout = nextLayout,
-                    .subresourceRange = subresourceRange,
-                },
-                attachment));
-        }
-
-        prevAttachmentBarrier[attachment] = nextAttachmentBarrier;
-        prevAttachmentLayout[attachment] = nextLayout;
-        return true;
-    });
-
-    std::unordered_map<ResourceID, std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2>> prevTextureBarrier;
-    std::unordered_map<ResourceID, vk::ImageLayout> prevTextureLayout;
-
-    success &= setupBarriersForResource<Texture>([&prevTextureBarrier, &prevTextureLayout](auto &barriers, const auto &map, const auto &texture, const auto &desc) {
-        if (!prevTextureBarrier.contains(texture)) {
-            prevTextureBarrier[texture] = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
-        }
-
-        if (!prevTextureLayout.contains(texture)) {
-            prevTextureLayout[texture] = vk::ImageLayout::eUndefined;
-        }
-
-        std::tuple<vk::PipelineStageFlags2, vk::AccessFlags2> nextTextureBarrier = {vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone};
-
-        // select acces and layout
-        vk::AccessFlags2 nextAccess = {};
-        vk::ImageLayout nextLayout = {};
-        vk::PipelineStageFlags2 nextStage = {};
-
-        // read texture
-        if (map.input.contains(texture)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-                Logger::ERROR("[RenderGraph] Cannot use texture in Indirect stage.");
-                return false;
-
-            case RenderNode::Stage::Vertex:
-                Logger::ERROR("[RenderGraph] Cannot use texture in Vertex stage.");
-                return false;
-
-            case RenderNode::Stage::Compute:
-                nextAccess |= vk::AccessFlagBits2::eShaderRead;
-                nextLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-                nextStage = vk::PipelineStageFlagBits2::eComputeShader;
-                break;
-
-            case RenderNode::Stage::Fragment:
-            case RenderNode::Stage::Graphics:
-                nextAccess |= vk::AccessFlagBits2::eShaderRead;
-                nextLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-                nextStage = vk::PipelineStageFlagBits2::eFragmentShader;
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextAccess |= vk::AccessFlagBits2::eTransferRead;
-                nextLayout = vk::ImageLayout::eTransferSrcOptimal;
-                nextStage = vk::PipelineStageFlagBits2::eTransfer;
-                break;
-            }
-        }
-
-        // write texture
-        if (map.output.contains(texture)) {
-            switch (desc.stage) {
-            case RenderNode::Stage::Indirect:
-                Logger::ERROR("[RenderGraph] Cannot use texture in Indirect stage.");
-                return false;
-
-            case RenderNode::Stage::Vertex:
-                Logger::ERROR("[RenderGraph] Cannot use texture in Vertex or Compute stage.");
-                return false;
-
-            case RenderNode::Stage::Compute:
-                nextAccess |= vk::AccessFlagBits2::eShaderWrite;
-                nextLayout = vk::ImageLayout::eGeneral;
-                nextStage |= vk::PipelineStageFlagBits2::eComputeShader;
-                break;
-
-            case RenderNode::Stage::Fragment:
-            case RenderNode::Stage::Graphics:
-                nextAccess |= vk::AccessFlagBits2::eShaderWrite;
-                nextLayout = vk::ImageLayout::eGeneral;
-                nextStage |= vk::PipelineStageFlagBits2::eFragmentShader;
-                break;
-
-            case RenderNode::Stage::Transfer:
-                nextLayout = vk::ImageLayout::eTransferDstOptimal;
-                nextAccess |= vk::AccessFlagBits2::eTransferWrite;
-                nextStage |= vk::PipelineStageFlagBits2::eTransfer;
-                break;
-            }
-        }
-
-        nextTextureBarrier = {nextStage, nextAccess};
-
-        // skip read-on-read hazards
-        if (prevTextureBarrier.at(texture) == nextTextureBarrier) {
-            return true;
-        }
-
-        for (const auto &subresourceRange : desc.subresourceRanges) {
-            // store barrier
-            barriers.m_TextureBarriers.emplace_back(std::make_tuple(
-                vk::ImageMemoryBarrier2{
-                    .srcStageMask = std::get<0>(prevTextureBarrier.at(texture)),
-                    .srcAccessMask = std::get<1>(prevTextureBarrier.at(texture)),
-                    .dstStageMask = std::get<0>(nextTextureBarrier),
-                    .dstAccessMask = std::get<1>(nextTextureBarrier),
-                    .oldLayout = prevTextureLayout[texture],
-                    .newLayout = nextLayout,
-                    .subresourceRange = subresourceRange,
-                },
-                texture));
-        }
-
-        prevTextureBarrier[texture] = nextTextureBarrier;
-        prevTextureLayout[texture] = nextLayout;
-        return true;
-    });
+    }
 
     return success;
 }
 
 void RenderGraph::execute(const RenderContext &context) const {
+    // prepare runtime associations to apply in execute phase
+    std::vector<RenderNode::RuntimeAssociations> runtimeAssociations(m_ExecutableNodeIds.size());
+
+    {
+        ZoneScopedN("RenderGraph/Prepare");
+        for (std::size_t i = 0; i < m_ExecutableNodeIds.size(); i++) {
+            runtimeAssociations[i] = m_ExecutableNodes[i].runtimeAssociate(context);
+        }
+    }
+
     // prepare any nodes for rebuilding, validating, etc
     {
         ZoneScopedN("RenderGraph/Prepare");
@@ -564,7 +321,7 @@ void RenderGraph::execute(const RenderContext &context) const {
     {
         ZoneScopedN("RenderGraph/Execute");
         for (std::size_t i = 0; i < m_ExecutableNodeIds.size(); i++) {
-            m_ExecutableNodeBarriers[i].apply(context);
+            m_ExecutableNodeBarriers[i].apply(context, runtimeAssociations[i]);
             m_ExecutableNodes[i].execute(context);
         }
     }
@@ -658,86 +415,459 @@ void RenderGraph::setupGraphForResource() {
 }
 
 template <ResourceType T>
-bool RenderGraph::setupBarriersForResource(const std::function<bool(
-                                               Barriers &barriers,
-                                               const RenderNode::DescriptionMap<T> &map,
-                                               const typename RenderNode::Description<T>::Resource &resource,
-                                               const typename RenderNode::Description<T>::Desc &desc)> &callback) {
-    bool success = true;
-
-    for (std::size_t i = 0; i < m_ExecutableNodeIds.size(); i++) {
-        const RenderNodeID &id = m_ExecutableNodeIds.at(i);
-
-        RenderNode &node = m_Nodes.at(id);
-        Barriers &barriers = m_ExecutableNodeBarriers.at(i);
-
-        // collect all resources
-        std::vector<std::tuple<
-            typename RenderNode::Description<T>::Resource,
-            typename RenderNode::Description<T>::Desc>>
-            resources;
-
-        // FIXME a lil silly but this can be improved with cpp26 metaprogramming I'd imagine
-        const RenderNode::DescriptionMap<T> &map = [&node]() {
-            if constexpr (std::is_same_v<DynamicBuffer, T>) {
-                return node.description.buffers;
-            } else if constexpr (std::is_same_v<Attachment, T>) {
-                return node.description.attachments;
-            } else if constexpr (std::is_same_v<Texture, T>) {
-                return node.description.textures;
-            } else {
-                static_assert(false, "unsupported resource type for RenderNode::Description");
-            }
-        }();
-
-        for (const auto &[resource, desc] : map.input) {
-            resources.emplace_back(std::make_tuple(resource, desc));
-        }
-
-        for (const auto &[resource, desc] : map.output) {
-            resources.emplace_back(std::make_tuple(resource, desc));
-        }
-
+bool RenderGraph::prepareBarriers(const RenderNode::DescriptionMap<T> &map, std::unordered_map<Resource<T>, Barriers::Result<T>> &transientBarriers, Barriers &barriers) {
+    auto processResources = [&]<typename F>(const auto &resources, F &&getNextBarrierFlags) {
         for (const auto &[resource, desc] : resources) {
-            success &= callback(barriers, map, resource, desc);
-        }
-    }
+            // https://stackoverflow.com/questions/2333728/stdmap-default-value
+            Barriers::Result<T> prev = {
+                .flags = {},
+                .description = desc,
+            };
 
-    return success;
+            if (transientBarriers.contains(resource)) {
+                prev = transientBarriers.at(resource);
+            }
+
+            // cycle next barrier
+            auto nextFlags = std::invoke(getNextBarrierFlags, prev.flags, resource->getInfo(), desc);
+            if (!nextFlags) {
+                return false;
+            }
+
+            // skip empty ones
+            if (*nextFlags == typename RenderNode::Description<T>::BarrierFlags{}) {
+                continue;
+            }
+
+            Barriers::Result<T> next = {
+                .flags = *nextFlags,
+                .description = desc,
+            };
+
+            // update and store barrier
+            barriers.writeBarrier(resource, prev, next);
+            transientBarriers.insert_or_assign(resource, next);
+        }
+
+        return true;
+    };
+
+    return processResources(map.input, getNextReadBarrierFlags<T>) && processResources(map.output, getNextWriteBarrierFlags<T>);
 }
 
-void RenderGraph::Barriers::apply(const RenderContext &context) const {
-    std::vector<vk::BufferMemoryBarrier2> bufferBarriers;
-    std::vector<vk::ImageMemoryBarrier2> imageBarriers;
+template <ResourceType T>
+bool RenderGraph::prepareRuntimeBarriers(const RenderNode::RuntimeDescriptionMap<T> &runtimeMap, std::unordered_map<std::string, Barriers::Result<T>> &transientRuntimeBarriers, Barriers &barriers) {
+    auto processResources = [&]<typename F>(const auto &runtimeIds, F &&getNextBarrierFlags) {
+        for (const auto &[runtimeId, entry] : runtimeIds) {
+            const auto &[info, desc] = entry;
 
-    bufferBarriers.reserve(m_BufferBarriers.size());
-    imageBarriers.reserve(m_AttachmentBarriers.size() + m_TextureBarriers.size());
+            // https://stackoverflow.com/questions/2333728/stdmap-default-value
+            Barriers::Result<T> prev = {
+                .flags = {},
+                .description = desc,
+            };
 
-    for (const auto &[barrier, buffer] : m_BufferBarriers) {
-        vk::BufferMemoryBarrier2 &elem = bufferBarriers.emplace_back(barrier);
+            if (transientRuntimeBarriers.contains(runtimeId)) {
+                prev = transientRuntimeBarriers.at(runtimeId);
+            }
 
-        elem.buffer = buffer->getRingData()[context.frameInFlight].buffer.getData().buffer;
+            // cycle next barrier
+            auto nextFlags = std::invoke(getNextBarrierFlags, prev.flags, info, desc);
+            if (!nextFlags) {
+                return false;
+            }
+
+            // skip empty ones
+            if (*nextFlags == typename RenderNode::Description<T>::BarrierFlags{}) {
+                continue;
+            }
+
+            Barriers::Result<T> next = {
+                .flags = *nextFlags,
+                .description = desc,
+            };
+
+            // update and store barrier
+            barriers.writeRuntimeBarrier(runtimeId, prev, next);
+            transientRuntimeBarriers.insert_or_assign(runtimeId, next);
+        }
+
+        return true;
+    };
+
+    return processResources(runtimeMap.input, getNextReadBarrierFlags<T>) && processResources(runtimeMap.output, getNextWriteBarrierFlags<T>);
+}
+
+template <>
+std::optional<RenderNode::Description<DynamicBuffer>::BarrierFlags> RenderGraph::getNextReadBarrierFlags<DynamicBuffer>(
+    const RenderNode::Description<DynamicBuffer>::BarrierFlags &prev,
+    const RenderNode::Description<DynamicBuffer>::Info &info,
+    const RenderNode::Description<DynamicBuffer>::Desc &desc) {
+    RenderNode::Description<DynamicBuffer>::BarrierFlags next;
+
+    // select pipeline stage flags
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        next.stage = vk::PipelineStageFlagBits2::eDrawIndirect;
+        break;
+
+    case RenderNode::Stage::Vertex:
+        next.stage = vk::PipelineStageFlagBits2::eVertexShader;
+        break;
+
+    case RenderNode::Stage::Fragment:
+        next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+        break;
+
+    case RenderNode::Stage::Compute:
+        next.stage = vk::PipelineStageFlagBits2::eComputeShader;
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+
+    case RenderNode::Stage::Graphics:
+        next.stage = vk::PipelineStageFlagBits2::eAllGraphics;
+        break;
     }
 
-    for (const auto &[barrier, attachment] : m_AttachmentBarriers) {
-        vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+    // select access flags
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+    case RenderNode::Stage::Vertex:
+    case RenderNode::Stage::Fragment:
+    case RenderNode::Stage::Graphics:
+        switch (info.type) {
+        case DynamicBuffer::Type::Indirect:
+            next.access = vk::AccessFlagBits2::eIndirectCommandRead;
+            break;
 
-        elem.image = attachment->getRingData()[context.frameInFlight].image.getData().image;
+        case DynamicBuffer::Type::Constant:
+        case DynamicBuffer::Type::ConstantDynamic:
+            next.access = vk::AccessFlagBits2::eUniformRead;
+            break;
+
+        case DynamicBuffer::Type::Structured:
+        case DynamicBuffer::Type::StructuredDynamic:
+            next.access = vk::AccessFlagBits2::eShaderStorageRead;
+            break;
+        }
+        break;
+    case RenderNode::Stage::Compute:
+        switch (info.type) {
+        case DynamicBuffer::Type::Constant:
+        case DynamicBuffer::Type::ConstantDynamic:
+            next.access = vk::AccessFlagBits2::eUniformRead;
+            break;
+
+        case DynamicBuffer::Type::Indirect:
+        case DynamicBuffer::Type::Structured:
+        case DynamicBuffer::Type::StructuredDynamic:
+            next.access = vk::AccessFlagBits2::eShaderStorageRead;
+            break;
+        }
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.access = vk::AccessFlagBits2::eTransferRead;
+        break;
     }
 
-    for (const auto &[barrier, texture] : m_TextureBarriers) {
-        vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+    // skip read-on-read hazards
+    bool prevIsRead = !static_cast<bool>(prev.access & (vk::AccessFlagBits2::eShaderStorageWrite | vk::AccessFlagBits2::eTransferWrite));
 
-        elem.image = texture->getData().image.getData().image;
+    // dont do anything
+    if (prevIsRead) {
+        return RenderNode::Description<DynamicBuffer>::BarrierFlags{};
     }
 
-    context.command.pipelineBarrier2({
-        .dependencyFlags = {},
-        .bufferMemoryBarrierCount = static_cast<std::uint32_t>(bufferBarriers.size()),
-        .pBufferMemoryBarriers = bufferBarriers.data(),
-        .imageMemoryBarrierCount = static_cast<std::uint32_t>(imageBarriers.size()),
-        .pImageMemoryBarriers = imageBarriers.data(),
-    });
+    return next;
+}
+
+template <>
+std::optional<RenderNode::Description<DynamicBuffer>::BarrierFlags> RenderGraph::getNextWriteBarrierFlags<DynamicBuffer>(
+    const RenderNode::Description<DynamicBuffer>::BarrierFlags &prev,
+    const RenderNode::Description<DynamicBuffer>::Info &info,
+    const RenderNode::Description<DynamicBuffer>::Desc &desc) {
+    RenderNode::Description<DynamicBuffer>::BarrierFlags next;
+
+    // select pipeline stage flags
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        next.stage = vk::PipelineStageFlagBits2::eDrawIndirect;
+        break;
+
+    case RenderNode::Stage::Vertex:
+        next.stage = vk::PipelineStageFlagBits2::eVertexShader;
+        break;
+
+    case RenderNode::Stage::Fragment:
+        next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+        break;
+
+    case RenderNode::Stage::Compute:
+        next.stage = vk::PipelineStageFlagBits2::eComputeShader;
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+
+    case RenderNode::Stage::Graphics:
+        next.stage = vk::PipelineStageFlagBits2::eAllGraphics;
+        break;
+    }
+
+    // select access flags
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+    case RenderNode::Stage::Vertex:
+    case RenderNode::Stage::Fragment:
+    case RenderNode::Stage::Graphics:
+    case RenderNode::Stage::Compute:
+        switch (info.type) {
+        case DynamicBuffer::Type::Constant:
+        case DynamicBuffer::Type::ConstantDynamic:
+            Logger::ERROR("[RenderGraph] Cannot write to a uniform buffer");
+            return std::nullopt;
+
+        case DynamicBuffer::Type::Indirect:
+        case DynamicBuffer::Type::Structured:
+        case DynamicBuffer::Type::StructuredDynamic:
+            next.access = vk::AccessFlagBits2::eShaderStorageWrite;
+            break;
+        }
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.access = vk::AccessFlagBits2::eTransferWrite;
+        break;
+    }
+
+    return next;
+}
+
+template <>
+std::optional<RenderNode::Description<Attachment>::BarrierFlags> RenderGraph::getNextReadBarrierFlags<Attachment>(
+    const RenderNode::Description<Attachment>::BarrierFlags &prev,
+    const RenderNode::Description<Attachment>::Info &info,
+    const RenderNode::Description<Attachment>::Desc &desc) {
+    RenderNode::Description<Attachment>::BarrierFlags next;
+
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        Logger::ERROR("[RenderGraph] Cannot use attachment in Indirect stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Vertex:
+    case RenderNode::Stage::Compute:
+        Logger::ERROR("[RenderGraph] Cannot use attachment in Vertex or Compute stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Fragment:
+    case RenderNode::Stage::Graphics:
+        switch (info.usage) {
+        case Attachment::Usage::Color:
+            next.access = vk::AccessFlagBits2::eInputAttachmentRead;
+            break;
+
+        case Attachment::Usage::Depth:
+        case Attachment::Usage::Stencil:
+        case Attachment::Usage::DepthStencil:
+            next.access = vk::AccessFlagBits2::eDepthStencilAttachmentRead;
+            break;
+        }
+
+        switch (info.usage) {
+        case Attachment::Usage::Color:
+            next.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+            break;
+
+        case Attachment::Usage::Depth:
+            next.layout = vk::ImageLayout::eDepthReadOnlyOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+            break;
+
+        case Attachment::Usage::Stencil:
+            next.layout = vk::ImageLayout::eStencilReadOnlyOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+            break;
+
+        case Attachment::Usage::DepthStencil:
+            next.layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+            break;
+        }
+
+        if (info.sampler.getInfo().type != Sampler::Type::None) {
+            next.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            next.access = vk::AccessFlagBits2::eShaderRead;
+        }
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.access = vk::AccessFlagBits2::eTransferRead;
+        next.layout = vk::ImageLayout::eTransferSrcOptimal;
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+    }
+
+    // skip read-on-read hazards
+    if (prev == next) {
+        return RenderNode::Description<Attachment>::BarrierFlags{};
+    }
+
+    return next;
+}
+
+template <>
+std::optional<RenderNode::Description<Attachment>::BarrierFlags> RenderGraph::getNextWriteBarrierFlags<Attachment>(
+    const RenderNode::Description<Attachment>::BarrierFlags &prev,
+    const RenderNode::Description<Attachment>::Info &info,
+    const RenderNode::Description<Attachment>::Desc &desc) {
+    RenderNode::Description<Attachment>::BarrierFlags next;
+
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        Logger::ERROR("[RenderGraph] Cannot use attachment in Indirect stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Vertex:
+    case RenderNode::Stage::Compute:
+        Logger::ERROR("[RenderGraph] Cannot use attachment in Vertex or Compute stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Graphics:
+    case RenderNode::Stage::Fragment:
+        switch (info.usage) {
+        case Attachment::Usage::Color:
+            next.access = vk::AccessFlagBits2::eColorAttachmentWrite;
+            break;
+
+        case Attachment::Usage::Depth:
+        case Attachment::Usage::Stencil:
+        case Attachment::Usage::DepthStencil:
+            next.access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
+            break;
+        }
+
+        switch (info.usage) {
+        case Attachment::Usage::Color:
+            next.layout = vk::ImageLayout::eAttachmentOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+            break;
+
+        case Attachment::Usage::Depth:
+            next.layout = vk::ImageLayout::eDepthAttachmentOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+            break;
+
+        case Attachment::Usage::Stencil:
+            next.layout = vk::ImageLayout::eStencilAttachmentOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+            break;
+
+        case Attachment::Usage::DepthStencil:
+            next.layout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+            next.stage = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+            break;
+        }
+
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.access = vk::AccessFlagBits2::eTransferWrite;
+        next.layout = vk::ImageLayout::eTransferDstOptimal;
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+    }
+
+    return next;
+}
+
+template <>
+std::optional<RenderNode::Description<Texture>::BarrierFlags> RenderGraph::getNextReadBarrierFlags<Texture>(
+    const RenderNode::Description<Texture>::BarrierFlags &prev,
+    const RenderNode::Description<Texture>::Info &info,
+    const RenderNode::Description<Texture>::Desc &desc) {
+    RenderNode::Description<Texture>::BarrierFlags next;
+
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        Logger::ERROR("[RenderGraph] Cannot use texture in Indirect stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Vertex:
+        Logger::ERROR("[RenderGraph] Cannot use texture in Vertex stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Compute:
+        next.access = vk::AccessFlagBits2::eShaderRead;
+        next.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        next.stage = vk::PipelineStageFlagBits2::eComputeShader;
+        break;
+
+    case RenderNode::Stage::Fragment:
+    case RenderNode::Stage::Graphics:
+        next.access = vk::AccessFlagBits2::eShaderRead;
+        next.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.access = vk::AccessFlagBits2::eTransferRead;
+        next.layout = vk::ImageLayout::eTransferSrcOptimal;
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+    }
+
+    // skip read-on-read hazards
+    if (prev == next) {
+        return RenderNode::Description<Texture>::BarrierFlags{};
+    }
+
+    return next;
+}
+
+template <>
+std::optional<RenderNode::Description<Texture>::BarrierFlags> RenderGraph::getNextWriteBarrierFlags<Texture>(
+    const RenderNode::Description<Texture>::BarrierFlags &prev,
+    const RenderNode::Description<Texture>::Info &info,
+    const RenderNode::Description<Texture>::Desc &desc) {
+    RenderNode::Description<Texture>::BarrierFlags next;
+
+    switch (desc.stage) {
+    case RenderNode::Stage::Indirect:
+        Logger::ERROR("[RenderGraph] Cannot use texture in Indirect stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Vertex:
+        Logger::ERROR("[RenderGraph] Cannot use texture in Vertex stage.");
+        return std::nullopt;
+
+    case RenderNode::Stage::Compute:
+        next.access = vk::AccessFlagBits2::eShaderWrite;
+        next.layout = vk::ImageLayout::eGeneral;
+        next.stage = vk::PipelineStageFlagBits2::eComputeShader;
+        break;
+
+    case RenderNode::Stage::Fragment:
+    case RenderNode::Stage::Graphics:
+        next.access = vk::AccessFlagBits2::eShaderWrite;
+        next.layout = vk::ImageLayout::eGeneral;
+        next.stage = vk::PipelineStageFlagBits2::eFragmentShader;
+        break;
+
+    case RenderNode::Stage::Transfer:
+        next.layout = vk::ImageLayout::eTransferDstOptimal;
+        next.access = vk::AccessFlagBits2::eTransferWrite;
+        next.stage = vk::PipelineStageFlagBits2::eTransfer;
+        break;
+    }
+
+    return next;
 }
 
 } // namespace Physbuzz

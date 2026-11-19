@@ -25,36 +25,61 @@ struct RenderNode {
 
     template <>
     struct Description<DynamicBuffer> {
-        using Resource = Resource<DynamicBuffer>;
-        using Desc = struct {
+        using Info = DynamicBuffer::Info;
+
+        struct Desc {
             Stage stage;
+        };
+
+        struct BarrierFlags {
+            vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
+            vk::AccessFlags2 access = vk::AccessFlagBits2::eNone;
+
+            bool operator==(const BarrierFlags &) const = default;
         };
     };
 
     template <>
     struct Description<Attachment> {
-        using Resource = Resource<Attachment>;
-        using Desc = struct {
+        using Info = Attachment::Info;
+
+        struct Desc {
             Stage stage;
             std::vector<Image::SubresourceRange> subresourceRanges;
+        };
+
+        struct BarrierFlags {
+            vk::PipelineStageFlags2 stage = vk::PipelineStageFlagBits2::eNone;
+            vk::AccessFlags2 access = vk::AccessFlagBits2::eNone;
+            vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+
+            bool operator==(const BarrierFlags &) const = default;
         };
     };
 
     template <>
     struct Description<Texture> {
-        using Resource = Resource<Texture>;
-        using Desc = struct {
-            Stage stage;
-            std::vector<Image::SubresourceRange> subresourceRanges;
-        };
+        using Info = Texture::Info;
+
+        // reuse attachment description
+        using Desc = Description<Attachment>::Desc;
+        using BarrierFlags = Description<Attachment>::BarrierFlags;
     };
 
     template <ResourceType T>
     struct DescriptionMap {
         using InfoType = Description<T>;
 
-        std::unordered_map<typename InfoType::Resource, typename InfoType::Desc> input = {};
-        std::unordered_map<typename InfoType::Resource, typename InfoType::Desc> output = {};
+        std::unordered_map<Resource<T>, typename InfoType::Desc> input = {};
+        std::unordered_map<Resource<T>, typename InfoType::Desc> output = {};
+    };
+
+    template <ResourceType T>
+    struct RuntimeDescriptionMap {
+        using InfoType = Description<T>;
+
+        std::unordered_map<std::string, std::tuple<typename InfoType::Info, typename InfoType::Desc>> input = {};
+        std::unordered_map<std::string, std::tuple<typename InfoType::Info, typename InfoType::Desc>> output = {};
     };
 
     struct Descriptions {
@@ -63,8 +88,48 @@ struct RenderNode {
         DescriptionMap<Texture> textures;
     } description = {};
 
+    struct RuntimeDescriptions {
+        RuntimeDescriptionMap<DynamicBuffer> buffers;
+        RuntimeDescriptionMap<Attachment> attachments;
+        RuntimeDescriptionMap<Texture> textures;
+    } runtimeDescription = {};
+
+    struct RuntimeAssociations {
+        std::unordered_map<std::string, std::vector<Resource<DynamicBuffer>>> buffers;
+        std::unordered_map<std::string, std::vector<Resource<Attachment>>> attachments;
+        std::unordered_map<std::string, std::vector<Resource<Texture>>> textures;
+    };
+
+    std::function<RuntimeAssociations(const RenderContext &)> runtimeAssociate;
     std::function<void(const RenderContext &)> prepare;
     std::function<void(const RenderContext &)> execute;
+};
+
+class Barriers {
+  public:
+    template <ResourceType T>
+    struct Result {
+        typename RenderNode::Description<T>::BarrierFlags flags;
+        typename RenderNode::Description<T>::Desc description;
+    };
+
+    template <ResourceType T>
+    void writeBarrier(const Resource<T> &resource, const Barriers::Result<T> &prev, const Barriers::Result<T> &next);
+
+    template <ResourceType T>
+    void writeRuntimeBarrier(const std::string &runtimeId, const Barriers::Result<T> &prev, const Barriers::Result<T> &next);
+
+    void apply(const RenderContext &context, const RenderNode::RuntimeAssociations &runtimeAssociations) const;
+
+  private:
+    // NOTE: replace std::string with an idx in a vec for better locality?
+    std::unordered_map<std::string, std::vector<vk::BufferMemoryBarrier2>> m_BufferRuntimeBarriers;
+    std::unordered_map<std::string, std::vector<vk::ImageMemoryBarrier2>> m_AttachmentRuntimeBarriers;
+    std::unordered_map<std::string, std::vector<vk::ImageMemoryBarrier2>> m_TextureRuntimeBarriers;
+
+    std::vector<std::tuple<vk::BufferMemoryBarrier2, Resource<DynamicBuffer>>> m_BufferBarriers;
+    std::vector<std::tuple<vk::ImageMemoryBarrier2, Resource<Attachment>>> m_AttachmentBarriers;
+    std::vector<std::tuple<vk::ImageMemoryBarrier2, Resource<Texture>>> m_TextureBarriers;
 };
 
 class RenderGraph {
@@ -95,13 +160,8 @@ class RenderGraph {
     const Info &getInfo() const;
 
   private:
-    struct Barriers {
-        std::vector<std::tuple<vk::BufferMemoryBarrier2, Resource<DynamicBuffer>>> m_BufferBarriers;
-        std::vector<std::tuple<vk::ImageMemoryBarrier2, Resource<Attachment>>> m_AttachmentBarriers;
-        std::vector<std::tuple<vk::ImageMemoryBarrier2, Resource<Texture>>> m_TextureBarriers;
-
-        void apply(const RenderContext &context) const;
-    };
+    template <ResourceType T>
+    using Desc = RenderNode::Description<T>;
 
     Info m_Info;
 
@@ -121,11 +181,22 @@ class RenderGraph {
     void setupGraphForResource();
 
     template <ResourceType T>
-    bool setupBarriersForResource(const std::function<bool(
-                                      Barriers &barriers,
-                                      const RenderNode::DescriptionMap<T> &map,
-                                      const typename RenderNode::Description<T>::Resource &resource,
-                                      const typename RenderNode::Description<T>::Desc &desc)> &callback);
+    bool prepareBarriers(const RenderNode::DescriptionMap<T> &map, std::unordered_map<Resource<T>, Barriers::Result<T>> &transientBarriers, Barriers &barriers);
+
+    template <ResourceType T>
+    bool prepareRuntimeBarriers(const RenderNode::RuntimeDescriptionMap<T> &runtimeMap, std::unordered_map<std::string, Barriers::Result<T>> &transientRuntimeBarriers, Barriers &barriers);
+
+    template <ResourceType T>
+    static std::optional<typename Desc<T>::BarrierFlags> getNextReadBarrierFlags(
+        const typename Desc<T>::BarrierFlags &prev,
+        const typename Desc<T>::Info &info,
+        const typename Desc<T>::Desc &desc);
+
+    template <ResourceType T>
+    static std::optional<typename Desc<T>::BarrierFlags> getNextWriteBarrierFlags(
+        const typename Desc<T>::BarrierFlags &prev,
+        const typename Desc<T>::Info &info,
+        const typename Desc<T>::Desc &desc);
 };
 
 } // namespace Physbuzz
