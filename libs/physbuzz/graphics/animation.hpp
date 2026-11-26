@@ -6,8 +6,6 @@
 
 namespace Physbuzz {
 
-class Model;
-
 class Animation {
   public:
     template <typename T>
@@ -42,9 +40,6 @@ class Animation {
     };
 
     Animation(const Info &info);
-
-    bool build();
-    bool destroy();
 
     std::vector<glm::mat4> interpolate(float deltaTime) const;
     glm::mat4 interpolate(const Channel &channel, float deltaTime) const;

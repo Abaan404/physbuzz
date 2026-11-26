@@ -8,14 +8,6 @@ namespace Physbuzz {
 Animation::Animation(const Info &info)
     : m_Info(info) {}
 
-bool Animation::build() {
-    return true;
-}
-
-bool Animation::destroy() {
-    return true;
-}
-
 std::vector<glm::mat4> Animation::interpolate(float deltaTime) const {
     std::vector<glm::mat4> transforms;
     transforms.reserve(m_Info.channels.size());

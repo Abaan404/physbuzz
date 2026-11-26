@@ -13,6 +13,7 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
     Physbuzz::RenderComponent render = {
         .model = {{
             .mesh = info.resources.mesh,
+            .skeleton = info.resources.skeleton,
             .materials = {info.resources.material},
             .submeshMaterialIndices = {0},
         }},
@@ -30,6 +31,7 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
         Physbuzz::ShadowComponent shadow = {
             .model = {{
                 .mesh = *info.resources.shadowMesh,
+                .skeleton = info.resources.skeleton,
                 .materials = modelInfo.materials,
                 .submeshMaterialIndices = modelInfo.submeshMaterialIndices,
             }},

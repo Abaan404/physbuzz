@@ -134,6 +134,18 @@ void Game::build() {
     Physbuzz::Resource<Physbuzz::Mesh> circleShadowMesh = *ResourceLoader::loadShadowMesh({"circle/shadow"}, circle, batch);
     Physbuzz::Resource<Physbuzz::Mesh> sphereShadowMesh = *ResourceLoader::loadShadowMesh({"sphere/shadow"}, sphere, batch);
 
+    Physbuzz::Resource<Physbuzz::Skeleton> shapeSkeleton = *Physbuzz::ResourceRegistry<Physbuzz::Skeleton>::insert(
+        "shape",
+        {{
+            .nodes = {{
+                .parent = -1,
+                .joint = -1,
+                .transform = glm::mat4(1.0f),
+                .normalTransform = glm::mat4(1.0f),
+            }},
+            .nodeIdxByNames = {{"root", 0}},
+        }});
+
     Physbuzz::Resource<Physbuzz::PhysicsMesh> cubePhysicsMesh = *ResourceLoader::loadPhysicsMesh({"cube"}, cube, [](const glm::vec3 &direction) {
         return glm::vec3(0.5f) * glm::sign(direction);
     });
@@ -234,6 +246,7 @@ void Game::build() {
                 }},
                 .resources = {
                     .mesh = sphereMesh,
+                    .skeleton = shapeSkeleton,
                     .material = material,
                 },
             };
@@ -345,6 +358,7 @@ void Game::build() {
                 },
                 .resources = {
                     .mesh = cubeMesh,
+                    .skeleton = shapeSkeleton,
                     .material = crateMaterial,
                     .shadowMesh = cubeShadowMesh,
                 },
@@ -380,6 +394,7 @@ void Game::build() {
                 },
                 .resources = {
                     .mesh = sphereMesh,
+                    .skeleton = shapeSkeleton,
                     .material = crateMaterial,
                     .shadowMesh = sphereShadowMesh,
                 },
@@ -407,6 +422,7 @@ void Game::build() {
             },
             .resources = {
                 .mesh = squareMesh,
+                .skeleton = shapeSkeleton,
                 .material = floorMaterial,
             },
             .hasPhysics = true,
@@ -426,6 +442,8 @@ void Game::build() {
                 }},
                 .resources = {
                     .mesh = circleMesh,
+                    .skeleton = shapeSkeleton,
+                    .material = defaultMaterial,
                     .shadowMesh = circleShadowMesh,
                 },
                 .pointLight = {{

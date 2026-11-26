@@ -20,6 +20,7 @@ class Skeleton {
         int joint;
 
         glm::mat4 transform;
+        glm::mat4 normalTransform;
     };
 
     struct Joint {
@@ -36,7 +37,7 @@ class Skeleton {
 
     Skeleton(const Info &info);
 
-    bool build(std::uint32_t vertexLength);
+    bool build();
     bool destroy();
 
     bool write(std::vector<VertexSkin> &&skins, TransferBatch &batch);

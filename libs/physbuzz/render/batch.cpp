@@ -6,6 +6,8 @@
 #include "../graphics/model.hpp"
 #include "../graphics/pipeline.hpp"
 #include <format>
+#include <glm/gtc/matrix_inverse.hpp>
+#include <ranges>
 #include <tracy/Tracy.hpp>
 
 namespace Physbuzz {
@@ -116,19 +118,24 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
                 // store as planar SoA so all index information can be stored in baseInstance during draw
                 for (const auto &instance : instances) {
                     const Renderable &renderable = renderables[instance];
+
                     const Model::Info &info = renderable.model->getInfo();
+                    const Skeleton::Info &skeletonInfo = info.skeleton->getInfo();
 
                     std::fill_n(std::back_inserter(m_InstanceObjects), submeshCount, instance);
 
                     for (std::size_t submeshIdx = 0; submeshIdx < submeshCount; submeshIdx++) {
                         const Mesh::SubMesh &submesh = mesh->getInfo().submeshes[submeshIdx];
 
-                        const AABB::Info &aabb = submesh.bounding.withTransform(*renderable.transform).getInfo();
+                        const glm::mat4 &transform = renderable.transform->getModel() * skeletonInfo.nodes[submesh.nodeIndex].transform;
+                        const glm::mat4 &normalTransform = renderable.transform->getNormal() * skeletonInfo.nodes[submesh.nodeIndex].normalTransform;
+
+                        const AABB::Info &aabb = submesh.bounding.withTransform(transform).getInfo();
 
                         // equivalent to instanceIdx + (submeshIdx * instanceCount + meshOffset) (aka firstInstance)
                         m_InstanceBuffer.emplace_back<InstanceData>({
-                            .model = renderable.transform->getModel() * submesh.transform,
-                            .normal = renderable.transform->getNormal() * submesh.normalTransform,
+                            .model = transform,
+                            .normal = normalTransform,
                             .materialIdx = context.materialAllocator->query(info.materials[info.submeshMaterialIndices[submeshIdx]]),
                             .bounding = {
                                 .min = aabb.min,

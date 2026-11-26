@@ -21,6 +21,7 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
     std::optional<Physbuzz::Model::Result> result = render.model.load(info.model.path, batch, info.model.flipUVs);
 
     if (!result) {
+        Physbuzz::Logger::WARNING("[ObjectBuilder/Model] failed to load model {}", info.model.path.string());
         return object;
     }
 

@@ -135,68 +135,64 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
 
     result.mesh = processMesh(aiscene->mRootNode, aiscene);
 
-    const std::string meshName = std::format("model@{}", path.string());
+    {
+        const std::string name = std::format("model@{}", path.string());
+        auto resource = ResourceRegistry<Mesh>::get(name);
 
-    auto meshResource = ResourceRegistry<Mesh>::get(meshName);
+        if (!resource) {
+            resource = ResourceRegistry<Mesh>::insert(name, result.mesh.meshInfo);
 
-    if (!meshResource) {
-        meshResource = ResourceRegistry<Mesh>::insert(meshName, result.mesh.meshInfo);
+            if (!resource) {
+                Logger::ERROR("[Model] Failed to build mesh resource {}.", name);
+                return std::nullopt;
+            }
 
-        if (!meshResource) {
-            Logger::ERROR("[Model] Failed to build mesh resource {}.", meshName);
-            return std::nullopt;
-        }
-
-        if (!(*meshResource)->write(std::move(result.mesh.geometry), batch)) {
-            Logger::ERROR("[Model] Failed to write mesh resource {}.", meshName);
-            return std::nullopt;
-        }
-    }
-
-    if (meshResource) {
-        m_Info.mesh = *meshResource;
-        m_Info.submeshMaterialIndices = result.mesh.submeshMaterialIndices;
-    }
-
-    const std::string skeletonName = std::format("model/skeleton@{}", path.string());
-
-    auto skeletonResource = ResourceRegistry<Skeleton>::get(skeletonName);
-
-    if (!skeletonResource) {
-        skeletonResource = ResourceRegistry<Skeleton>::insert(skeletonName, result.mesh.skeletonInfo);
-
-        if (!skeletonResource) {
-            Logger::ERROR("[Model] Failed to build skeleton resource {}.", skeletonName);
-            return std::nullopt;
-        }
-
-        if (!(*skeletonResource)->write(std::move(result.mesh.skins), batch)) {
-            Logger::ERROR("[Model] Failed to write skeleton resource {}.", skeletonName);
-            return std::nullopt;
-        }
-    }
-
-    if (skeletonResource) {
-        m_Info.skeleton = *skeletonResource;
-    }
-
-    for (std::size_t i = 0; i < aiscene->mNumAnimations; i++) {
-        const AnimationResult &animationResult = result.animations.emplace_back<AnimationResult>(processAnimation(aiscene->mAnimations[i], result.mesh.skeletonInfo));
-
-        const std::string animationName = std::format("model/{}_{}@{}", animationResult.animationInfo.name, i, path.string());
-
-        auto animationResource = ResourceRegistry<Animation>::get(animationName);
-
-        if (!animationResource) {
-            animationResource = ResourceRegistry<Animation>::insert(animationName, {animationResult.animationInfo});
-
-            if (!animationResource) {
-                Logger::ERROR("[Model] Failed to build animation resource {}.", animationName);
+            if (!(*resource)->write(std::move(result.mesh.geometry), batch)) {
+                Logger::ERROR("[Model] Failed to write mesh resource {}.", name);
                 return std::nullopt;
             }
         }
 
-        m_Info.animations.emplace_back(*animationResource);
+        m_Info.mesh = *resource;
+        m_Info.submeshMaterialIndices = result.mesh.submeshMaterialIndices;
+    }
+
+    {
+        const std::string name = std::format("model/skeleton@{}", path.string());
+        auto resource = ResourceRegistry<Skeleton>::get(name);
+
+        if (!resource) {
+            resource = ResourceRegistry<Skeleton>::insert(name, result.mesh.skeletonInfo);
+
+            if (!resource) {
+                Logger::ERROR("[Model] Failed to build skeleton resource {}.", name);
+                return std::nullopt;
+            }
+
+            if (!result.mesh.skins.empty() && !(*resource)->write(std::move(result.mesh.skins), batch)) {
+                Logger::WARNING("[Model] Failed to write skeleton skin in resource {}.", name);
+            }
+        }
+
+        m_Info.skeleton = std::move(*resource);
+    }
+
+    for (std::size_t i = 0; i < aiscene->mNumAnimations; i++) {
+        const AnimationResult &animationResult = result.animations.emplace_back(processAnimation(aiscene->mAnimations[i], result.mesh.skeletonInfo));
+
+        const std::string name = std::format("model/animation@{}", path.string());
+        auto resource = ResourceRegistry<Animation>::get(name);
+
+        if (!resource) {
+            resource = ResourceRegistry<Animation>::insert(name, animationResult.animationInfo);
+
+            if (!resource) {
+                Logger::ERROR("[Model] Failed to build animation resource {}.", name);
+                return std::nullopt;
+            }
+        }
+
+        m_Info.animations.emplace_back(std::move(*resource));
     }
 
     return result;
@@ -342,12 +338,21 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
         .geometry = {},
     };
 
-    std::vector<std::tuple<int, const aiNode *>> stack;
-    stack.emplace_back(-1, root);
+    std::vector<std::tuple<int, const aiNode *, glm::mat4>> stack;
+    stack.emplace_back(-1, root, glm::transpose(glm::make_mat4(&root->mTransformation.a1)));
 
     while (!stack.empty()) {
-        auto [parent, ainode] = stack.back();
+        auto [parent, ainode, transform] = stack.back();
         stack.pop_back();
+
+        std::uint32_t nodeIdx = result.skeletonInfo.nodes.size();
+        result.skeletonInfo.nodeIdxByNames[ainode->mName.C_Str()] = nodeIdx;
+        result.skeletonInfo.nodes.emplace_back<Skeleton::Node>({
+            .parent = parent,
+            .joint = -1,
+            .transform = transform,
+            .normalTransform = glm::inverseTranspose(transform),
+        });
 
         result.meshInfo.submeshes.reserve(result.meshInfo.submeshes.size() + ainode->mNumMeshes);
 
@@ -359,8 +364,7 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
 
             result.meshInfo.submeshes.emplace_back<Mesh::SubMesh>({
                 .bounding = submesh.bounding,
-                // .transform = transform,
-                // .normalTransform = glm::inverseTranspose(transform),
+                .nodeIndex = nodeIdx,
                 .indexCount = static_cast<std::uint32_t>(submesh.indices.size()),
                 .firstIndex = result.meshInfo.indexCount,
                 .vertexOffset = static_cast<std::int32_t>(result.meshInfo.vertexCount),
@@ -370,17 +374,11 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
             result.meshInfo.vertexCount += submesh.vertices.size();
         }
 
-        int nodeIdx = result.skeletonInfo.nodes.size();
-        result.skeletonInfo.nodeIdxByNames[ainode->mName.C_Str()] = nodeIdx;
-        result.skeletonInfo.nodes.emplace_back<Skeleton::Node>({
-            .parent = parent,
-            .joint = -1,
-            .transform = glm::transpose(glm::make_mat4(&ainode->mTransformation.a1)),
-        });
-
         for (std::size_t i = ainode->mNumChildren - 1; i < ainode->mNumChildren; i--) {
             const aiNode *child = ainode->mChildren[i];
-            stack.emplace_back(nodeIdx, child);
+            const glm::mat4 childTransform = glm::transpose(glm::make_mat4(&child->mTransformation.a1));
+
+            stack.emplace_back(nodeIdx, child, transform * childTransform);
         }
     }
 
@@ -422,7 +420,6 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
 
     result.vertices.resize(aimesh->mNumVertices);
     result.indices.resize(aimesh->mNumFaces * 3);
-    result.skins.resize(aimesh->mNumVertices);
 
     if (aimesh->HasPositions()) {
         for (std::size_t i = 0; i < aimesh->mNumVertices; ++i) {
@@ -458,12 +455,14 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
     }
 
     if (aimesh->HasBones()) {
+        result.skins.resize(aimesh->mNumVertices);
+
         for (const auto *bone : std::span(aimesh->mBones, aimesh->mNumBones)) {
             int boneId = -1;
             std::string name = bone->mName.C_Str();
 
             if (!m_JointsByName.contains(name)) {
-                boneId = m_JointsByName.size() - 1;
+                boneId = static_cast<int>(m_JointsByName.size());
 
                 m_JointsByName[name] = {
                     .id = boneId,

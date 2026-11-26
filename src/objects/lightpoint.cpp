@@ -9,6 +9,7 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
     Physbuzz::RenderComponent render = {
         .model = {{
             .mesh = info.resources.mesh,
+            .skeleton = info.resources.skeleton,
             .materials = {info.resources.material},
             .submeshMaterialIndices = {0},
         }},

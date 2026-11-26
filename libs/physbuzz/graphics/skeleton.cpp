@@ -7,12 +7,14 @@ namespace Physbuzz {
 Skeleton::Skeleton(const Info &info)
     : m_Info(info) {}
 
-bool Skeleton::build(std::uint32_t vertexLength) {
+bool Skeleton::build() {
     bool success = true;
 
-    std::uint64_t skinSize = vertexLength * sizeof(VertexSkin);
+    std::uint64_t skinSize = m_Info.joints.size() * sizeof(VertexSkin);
 
-    success &= m_Buffer.build(skinSize);
+    if (skinSize > 0) {
+        success &= m_Buffer.build(skinSize);
+    }
 
     if (!success) {
         destroy();

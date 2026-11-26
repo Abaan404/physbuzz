@@ -89,4 +89,8 @@ const Mesh::Info &Mesh::getInfo() const {
     return m_Info;
 }
 
+const Buffer &Mesh::getBuffer() const {
+    return m_Buffer;
+}
+
 } // namespace Physbuzz

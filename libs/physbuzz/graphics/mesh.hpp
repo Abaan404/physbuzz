@@ -60,6 +60,7 @@ class Mesh {
   public:
     struct SubMesh {
         AABB bounding;
+        std::uint32_t nodeIndex;
         std::uint32_t indexCount;
         std::uint32_t firstIndex;
         std::int32_t vertexOffset;
@@ -96,6 +97,7 @@ class Mesh {
     void bind(const RenderContext &context) const;
 
     const Info &getInfo() const;
+    const Buffer &getBuffer() const;
 
   private:
     Info m_Info;
