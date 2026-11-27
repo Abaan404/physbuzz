@@ -177,8 +177,13 @@ class RenderGraph {
 
     Resources m_Resources;
 
+    // NOTE: The runtime/non-runtime functions share almost identical logic, could be DRY'd if a need arises.
+
     template <ResourceType T>
-    void setupGraphForResource();
+    void setupGraphForResource(RenderNode::DescriptionMap<T> RenderNode::Descriptions::*member);
+
+    template <ResourceType T>
+    void setupGraphForRuntimeResource(RenderNode::RuntimeDescriptionMap<T> RenderNode::RuntimeDescriptions::*member);
 
     template <ResourceType T>
     bool prepareBarriers(const RenderNode::DescriptionMap<T> &map, std::unordered_map<Resource<T>, Barriers::Result<T>> &transientBarriers, Barriers &barriers);

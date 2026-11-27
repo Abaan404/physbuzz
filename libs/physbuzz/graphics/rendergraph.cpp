@@ -192,9 +192,13 @@ bool RenderGraph::compile() {
     m_Resources.attachments.clear();
     m_Resources.textures.clear();
 
-    setupGraphForResource<DynamicBuffer>();
-    setupGraphForResource<Attachment>();
-    setupGraphForResource<Texture>();
+    setupGraphForResource(&RenderNode::Descriptions::buffers);
+    setupGraphForResource(&RenderNode::Descriptions::attachments);
+    setupGraphForResource(&RenderNode::Descriptions::textures);
+
+    setupGraphForRuntimeResource(&RenderNode::RuntimeDescriptions::buffers);
+    setupGraphForRuntimeResource(&RenderNode::RuntimeDescriptions::attachments);
+    setupGraphForRuntimeResource(&RenderNode::RuntimeDescriptions::textures);
 
     // if there are any merged graphs, respect the output order and add edges
     for (std::size_t i = 0; i < m_OutputNodes.size() - 1; i++) {
@@ -244,10 +248,11 @@ bool RenderGraph::compile() {
     }
 
     // build executable vector
+    m_ExecutableNodeBarriers.resize(m_ExecutableNodeIds.size(), {});
+    m_ExecutableNodes.reserve(m_ExecutableNodeIds.size());
+
     for (const auto &id : m_ExecutableNodeIds) {
         RenderNode &node = m_ExecutableNodes.emplace_back(m_Nodes.at(id));
-
-        m_ExecutableNodeBarriers.emplace_back<Barriers>({});
 
         // give invalid functions a noop
         if (!node.runtimeAssociate) {
@@ -281,13 +286,13 @@ bool RenderGraph::compile() {
 
         RenderNode &node = m_Nodes.at(id);
 
-        success &= static_cast<bool>(prepareBarriers(node.description.buffers, bufferTransientBarriers, barriers));
-        success &= static_cast<bool>(prepareBarriers(node.description.attachments, attachmentTransientBarriers, barriers));
-        success &= static_cast<bool>(prepareBarriers(node.description.textures, textureTransientBarriers, barriers));
+        success &= prepareBarriers(node.description.buffers, bufferTransientBarriers, barriers);
+        success &= prepareBarriers(node.description.attachments, attachmentTransientBarriers, barriers);
+        success &= prepareBarriers(node.description.textures, textureTransientBarriers, barriers);
 
-        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.buffers, bufferTransientRuntimeBarriers, barriers));
-        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.attachments, attachmentTransientRuntimeBarriers, barriers));
-        success &= static_cast<bool>(prepareRuntimeBarriers(node.runtimeDescription.textures, textureTransientRuntimeBarriers, barriers));
+        success &= prepareRuntimeBarriers(node.runtimeDescription.buffers, bufferTransientRuntimeBarriers, barriers);
+        success &= prepareRuntimeBarriers(node.runtimeDescription.attachments, attachmentTransientRuntimeBarriers, barriers);
+        success &= prepareRuntimeBarriers(node.runtimeDescription.textures, textureTransientRuntimeBarriers, barriers);
 
         if (!success) {
             Logger::ERROR("[RenderGraph] Failed to prepare barriers for node '{}'", id);
@@ -340,7 +345,7 @@ const RenderGraph::Info &RenderGraph::getInfo() const {
 }
 
 template <ResourceType T>
-void RenderGraph::setupGraphForResource() {
+void RenderGraph::setupGraphForResource(RenderNode::DescriptionMap<T> RenderNode::Descriptions::*member) {
     enum class UsageFlagBits : uint32_t {
         Read = 1 << 0,
         Write = 1 << 1,
@@ -351,18 +356,71 @@ void RenderGraph::setupGraphForResource() {
 
     // invert the stored nodes to lookup by resource usage
     for (const auto &[nodeId, node] : m_Nodes) {
-        // FIXME a lil silly but this can be improved with cpp26 metaprogramming I'd imagine
-        const RenderNode::DescriptionMap<T> &map = [&node]() {
-            if constexpr (std::is_same_v<DynamicBuffer, T>) {
-                return node.description.buffers;
-            } else if constexpr (std::is_same_v<Attachment, T>) {
-                return node.description.attachments;
-            } else if constexpr (std::is_same_v<Texture, T>) {
-                return node.description.textures;
-            } else {
-                static_assert(false, "unsupported resource type for RenderNode::Description");
+        const RenderNode::DescriptionMap<T> &map = node.description.*member;
+
+        for (auto &[resource, desc] : map.input) {
+            usageUnordered[resource][nodeId] |= UsageFlagBits::Read;
+        }
+
+        for (auto &[resource, desc] : map.output) {
+            usageUnordered[resource][nodeId] |= UsageFlagBits::Write;
+        }
+    }
+
+    // reserve allocations
+    for (auto &[resource, nodeUsage] : usageUnordered) {
+        usageOrdered[resource].reserve(nodeUsage.size());
+    }
+
+    // since its an unordered map, turn it into a vector that can preserve
+    // the initial order that the graph will use to build the map
+    for (const auto &nodeId : m_OrderedNodes) {
+        for (auto &[resource, nodeUsage] : usageUnordered) {
+            if (nodeUsage.contains(nodeId)) {
+                usageOrdered[resource].emplace_back(nodeId, nodeUsage.at(nodeId));
             }
-        }();
+        }
+    }
+
+    // build the graph
+    for (const auto &[resource, nodeUsage] : usageOrdered) {
+        RenderNodeID lastWriterId;
+
+        for (const auto &[nodeId, usage] : nodeUsage) {
+            // track this node if future reads's current node doesnt write this resource
+            if (usage & UsageFlagBits::Read) {
+                // cannot build a relationship if the first node needs a read
+                if (lastWriterId.empty()) {
+                    continue;
+                }
+
+                m_Graph.insertEdge(lastWriterId, nodeId);
+            }
+
+            if (usage & UsageFlagBits::Write) {
+                lastWriterId = nodeId;
+
+                if (m_Info.output == nodeId) {
+                    m_Graph.insertNode(nodeId);
+                }
+            }
+        }
+    }
+}
+
+template <ResourceType T>
+inline void RenderGraph::setupGraphForRuntimeResource(RenderNode::RuntimeDescriptionMap<T> RenderNode::RuntimeDescriptions::*member) {
+    enum class UsageFlagBits : uint32_t {
+        Read = 1 << 0,
+        Write = 1 << 1,
+    };
+
+    std::unordered_map<std::string, std::unordered_map<RenderNodeID, vk::Flags<UsageFlagBits>>> usageUnordered;
+    std::unordered_map<std::string, std::vector<std::tuple<RenderNodeID, vk::Flags<UsageFlagBits>>>> usageOrdered;
+
+    // invert the stored nodes to lookup by resource usage
+    for (const auto &[nodeId, node] : m_Nodes) {
+        const RenderNode::RuntimeDescriptionMap<T> &map = node.runtimeDescription.*member;
 
         for (auto &[resource, desc] : map.input) {
             usageUnordered[resource][nodeId] |= UsageFlagBits::Read;
