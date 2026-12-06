@@ -95,9 +95,9 @@ struct RenderNode {
     } runtimeDescription = {};
 
     struct RuntimeAssociations {
-        std::unordered_map<std::string, std::vector<Resource<DynamicBuffer>>> buffers;
-        std::unordered_map<std::string, std::vector<Resource<Attachment>>> attachments;
-        std::unordered_map<std::string, std::vector<Resource<Texture>>> textures;
+        std::unordered_map<std::string, std::vector<const DynamicBuffer *>> buffers;
+        std::unordered_map<std::string, std::vector<const Attachment *>> attachments;
+        std::unordered_map<std::string, std::vector<const Texture *>> textures;
     };
 
     std::function<RuntimeAssociations(const RenderContext &)> runtimeAssociate;
