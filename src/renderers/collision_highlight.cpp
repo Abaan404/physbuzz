@@ -85,8 +85,10 @@ bool CollisionHighlight::build() {
                     }
                 }
 
-                std::size_t highlightBufferSize = m_Highlighted.size() * sizeof(Resources::HighlightedObject);
-                m_Resources.highlightBuffer->rebuild(context, highlightBufferSize);
+                std::size_t requiredhighlightBufferSize = m_Highlighted.size() * sizeof(Resources::HighlightedObject);
+                if (m_Resources.highlightBuffer->getSize(context.frameInFlight) < requiredhighlightBufferSize) {
+                    m_Resources.highlightBuffer->rebuild(context, requiredhighlightBufferSize);
+                }
             },
             .execute = [this](const Physbuzz::RenderContext &context) {
                 m_Resources.highlightBuffer->update(context, m_Highlighted);
