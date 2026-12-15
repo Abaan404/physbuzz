@@ -189,7 +189,7 @@ std::optional<ImTextureID> ImGuiRenderer::getTexture(const Resource<Attachment> 
             for (auto &[viewInfo, textureIds] : stored.textureIds) {
                 event.context.deletionQueue->enqueue(textureIds[event.context.frameInFlight]);
 
-                const Image::Data &data = attachment->getRingData()[event.context.frameInFlight].image.getData();
+                const Image::Data &data = attachment->getData(event.context.frameInFlight).image.getData();
                 if (!data.views.contains(viewInfo)) {
                     continue;
                 }
@@ -201,7 +201,7 @@ std::optional<ImTextureID> ImGuiRenderer::getTexture(const Resource<Attachment> 
 
     if (!stored.textureIds.contains(viewInfo)) {
         for (std::size_t frameInFlight = 0; frameInFlight < detail::MAX_FRAMES_IN_FLIGHT; frameInFlight++) {
-            const Image::Data &data = attachment->getRingData()[frameInFlight].image.getData();
+            const Image::Data &data = attachment->getData(frameInFlight).image.getData();
 
             if (!data.views.contains(viewInfo)) {
                 if (frameInFlight > 0) {

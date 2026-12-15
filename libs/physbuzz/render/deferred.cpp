@@ -150,7 +150,7 @@ bool DeferredRenderer::build() {
                 std::vector<vk::RenderingAttachmentInfo> colorAttachments(m_Resources.gbuffers.size());
 
                 for (std::size_t i = 0; i < m_Resources.gbuffers.size(); i++) {
-                    const Image::Data &data = m_Resources.gbuffers[i]->getRingData()[context.frameInFlight].image.getData();
+                    const Image::Data &data = m_Resources.gbuffers[i]->getData(context.frameInFlight).image.getData();
 
                     colorAttachments[i] = {
                         .imageView = data.views.at({
@@ -168,7 +168,7 @@ bool DeferredRenderer::build() {
                     };
                 }
 
-                const Image::Data &data = context.depth->getRingData()[context.frameInFlight].image.getData();
+                const Image::Data &data = context.depth->getData(context.frameInFlight).image.getData();
 
                 vk::RenderingAttachmentInfo depthAttachment = {
                     .imageView = data.views.at({

@@ -112,7 +112,7 @@ bool ShadowRenderer::build() {
 
                 std::lock_guard<std::mutex> lock(ResourceRegistry<GraphicsPipeline>::ReloadMutex);
 
-                const Image::Data &data = m_Resources.directional.attachment->getRingData()[context.frameInFlight].image.getData();
+                const Image::Data &data = m_Resources.directional.attachment->getData(context.frameInFlight).image.getData();
 
                 vk::RenderingAttachmentInfo depthAttachment = {
                     .imageView = data.views.at({
@@ -230,7 +230,7 @@ bool ShadowRenderer::build() {
 
                 std::uint32_t frustumId = m_Culling.getFrustumId(object);
 
-                const Image::Data &data = m_Resources.point.attachment->getRingData()[context.frameInFlight].image.getData();
+                const Image::Data &data = m_Resources.point.attachment->getData(context.frameInFlight).image.getData();
 
                 for (std::uint32_t faceId = 0; faceId < 6; faceId++) {
                     vk::RenderingAttachmentInfo depthAttachment = {

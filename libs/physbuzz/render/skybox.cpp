@@ -66,7 +66,7 @@ bool SkyboxRenderer::build() {
 
                 std::lock_guard<std::mutex> lock(ResourceRegistry<GraphicsPipeline>::ReloadMutex);
 
-                const Image::Data &data = context.depth->getRingData()[context.frameInFlight].image.getData();
+                const Image::Data &data = context.depth->getData(context.frameInFlight).image.getData();
 
                 vk::RenderingAttachmentInfo depthAttachment = {
                     .imageView = data.views.at({

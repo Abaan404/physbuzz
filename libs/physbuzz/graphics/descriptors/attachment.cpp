@@ -140,6 +140,11 @@ const Attachment::Info &Attachment::getInfo() const {
     return m_Info;
 }
 
+const Attachment::Data &Attachment::getData(const std::uint32_t frameInFlight) const {
+    PBZ_ASSERT(frameInFlight < detail::MAX_FRAMES_IN_FLIGHT, "[Attachment] Invalid frame in flight index.");
+    return getRingData().at(frameInFlight);
+}
+
 const std::array<Attachment::Data, detail::MAX_FRAMES_IN_FLIGHT> &Attachment::getRingData() const {
     PBZ_ASSERT(m_RingData, "[Attachment] Image has not been allocated.");
     return *m_RingData;
@@ -147,7 +152,7 @@ const std::array<Attachment::Data, detail::MAX_FRAMES_IN_FLIGHT> &Attachment::ge
 
 glm::uvec2 Attachment::getSize(std::uint32_t frameInFlight) const {
     PBZ_ASSERT(frameInFlight < detail::MAX_FRAMES_IN_FLIGHT, "[Attachment] Invalid frame in flight");
-    const Data &data = getRingData()[frameInFlight];
+    const Data &data = getData(frameInFlight);
 
     return {
         data.image.getData().imageInfo.extent.width,

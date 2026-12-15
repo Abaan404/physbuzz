@@ -189,7 +189,7 @@ void RenderBatch::draw(const RenderContext &context) const {
         mesh->bind(context);
 
         context.command.drawIndexedIndirect(
-            m_Indirect->getRingData()[context.frameInFlight].buffer.getData().buffer,
+            indirect->getData(context.frameInFlight).buffer.getData().buffer,
             indirectOffset * sizeof(vk::DrawIndexedIndirectCommand),
             mesh->getInfo().submeshes.size(),
             sizeof(vk::DrawIndexedIndirectCommand));
@@ -203,7 +203,7 @@ void RenderBatch::draw(const RenderContext &context, const Resource<DynamicBuffe
         mesh->bind(context);
 
         context.command.drawIndexedIndirect(
-            indirect->getRingData()[context.frameInFlight].buffer.getData().buffer,
+            indirect->getData(context.frameInFlight).buffer.getData().buffer,
             indirectOffset * sizeof(vk::DrawIndexedIndirectCommand) + offset,
             mesh->getInfo().submeshes.size(),
             sizeof(vk::DrawIndexedIndirectCommand));

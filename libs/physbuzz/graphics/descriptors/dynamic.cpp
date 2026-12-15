@@ -108,12 +108,17 @@ bool DynamicBuffer::update(const RenderContext &context, const std::span<const s
         requiredSize <= getSize(context.frameInFlight),
         std::format("[DynamicBuffer] Cannot update buffer with insufficient size ({}) and offset ({}) with size ({})", bytes.size(), offset, getSize(context.frameInFlight)));
 
-    const Data &data = getRingData()[context.frameInFlight];
+    const Data &data = getData(context.frameInFlight);
     return data.buffer.map(context.command, context.deletionQueue, bytes, offset);
 }
 
 const DynamicBuffer::Info &DynamicBuffer::getInfo() const {
     return m_Info;
+}
+
+const DynamicBuffer::Data &DynamicBuffer::getData(const std::uint32_t frameInFlight) const {
+    PBZ_ASSERT(frameInFlight < detail::MAX_FRAMES_IN_FLIGHT, "[DynamicBuffer] Invalid frame in flight index.");
+    return getRingData().at(frameInFlight);
 }
 
 const std::array<DynamicBuffer::Data, detail::MAX_FRAMES_IN_FLIGHT> &DynamicBuffer::getRingData() const {
@@ -123,7 +128,7 @@ const std::array<DynamicBuffer::Data, detail::MAX_FRAMES_IN_FLIGHT> &DynamicBuff
 
 std::size_t DynamicBuffer::getSize(std::uint32_t frameInFlight) const {
     PBZ_ASSERT(frameInFlight < detail::MAX_FRAMES_IN_FLIGHT, "[DynamicBuffer] Invalid frame in flight");
-    const Data &data = getRingData()[frameInFlight];
+    const Data &data = getData(frameInFlight);
 
     return data.buffer.getData().bufferInfo.size;
 }

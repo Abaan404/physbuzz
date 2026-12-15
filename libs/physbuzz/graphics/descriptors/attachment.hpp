@@ -45,6 +45,7 @@ class Attachment : public EventSubject {
     bool rebuild(const RenderContext &context, const glm::uvec2 &size);
 
     const Info &getInfo() const;
+    const Data &getData(const std::uint32_t frameInFlight) const;
     const std::array<Data, detail::MAX_FRAMES_IN_FLIGHT> &getRingData() const;
 
     glm::uvec2 getSize(std::uint32_t frameInFlight) const;

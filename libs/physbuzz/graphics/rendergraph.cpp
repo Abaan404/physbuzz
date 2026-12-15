@@ -110,13 +110,13 @@ void Barriers::apply(const RenderContext &context, const RenderNode::RuntimeAsso
     for (const auto &[barrier, buffer] : m_BufferBarriers) {
         vk::BufferMemoryBarrier2 &elem = bufferBarriers.emplace_back(barrier);
 
-        elem.buffer = buffer->getRingData()[context.frameInFlight].buffer.getData().buffer;
+        elem.buffer = buffer->getData(context.frameInFlight).buffer.getData().buffer;
     }
 
     for (const auto &[barrier, attachment] : m_AttachmentBarriers) {
         vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
 
-        elem.image = attachment->getRingData()[context.frameInFlight].image.getData().image;
+        elem.image = attachment->getData(context.frameInFlight).image.getData().image;
     }
 
     for (const auto &[barrier, texture] : m_TextureBarriers) {
