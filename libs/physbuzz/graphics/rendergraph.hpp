@@ -100,7 +100,7 @@ struct RenderNode {
         std::unordered_map<std::string, std::vector<const Texture *>> textures;
     };
 
-    std::function<RuntimeAssociations(const RenderContext &)> runtimeAssociate;
+    std::function<RuntimeAssociations()> runtimeAssociate;
     std::function<void(const RenderContext &)> prepare;
     std::function<void(const RenderContext &)> execute;
 };
@@ -122,10 +122,9 @@ class Barriers {
     void apply(const RenderContext &context, const RenderNode::RuntimeAssociations &runtimeAssociations) const;
 
   private:
-    // NOTE: replace std::string with an idx in a vec for better locality?
-    std::unordered_map<std::string, std::vector<vk::BufferMemoryBarrier2>> m_BufferRuntimeBarriers;
-    std::unordered_map<std::string, std::vector<vk::ImageMemoryBarrier2>> m_AttachmentRuntimeBarriers;
-    std::unordered_map<std::string, std::vector<vk::ImageMemoryBarrier2>> m_TextureRuntimeBarriers;
+    std::vector<std::tuple<vk::BufferMemoryBarrier2, std::string>> m_BufferRuntimeBarriers;
+    std::vector<std::tuple<vk::ImageMemoryBarrier2, std::string>> m_AttachmentRuntimeBarriers;
+    std::vector<std::tuple<vk::ImageMemoryBarrier2, std::string>> m_TextureRuntimeBarriers;
 
     std::vector<std::tuple<vk::BufferMemoryBarrier2, Resource<DynamicBuffer>>> m_BufferBarriers;
     std::vector<std::tuple<vk::ImageMemoryBarrier2, Resource<Attachment>>> m_AttachmentBarriers;

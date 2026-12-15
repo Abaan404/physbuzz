@@ -58,29 +58,33 @@ void Barriers::writeBarrier<Texture>(const Resource<Texture> &resource, const Ba
 
 template <>
 void Barriers::writeRuntimeBarrier<DynamicBuffer>(const std::string &runtimeId, const Barriers::Result<DynamicBuffer> &prev, const Barriers::Result<DynamicBuffer> &next) {
-    m_BufferRuntimeBarriers[runtimeId].emplace_back<vk::BufferMemoryBarrier2>({
-        .srcStageMask = prev.flags.stage,
-        .srcAccessMask = prev.flags.access,
-        .dstStageMask = next.flags.stage,
-        .dstAccessMask = next.flags.access,
-        .offset = 0,
-        .size = vk::WholeSize,
-    });
+    m_BufferRuntimeBarriers.emplace_back(std::make_tuple(
+        vk::BufferMemoryBarrier2{
+            .srcStageMask = prev.flags.stage,
+            .srcAccessMask = prev.flags.access,
+            .dstStageMask = next.flags.stage,
+            .dstAccessMask = next.flags.access,
+            .offset = 0,
+            .size = vk::WholeSize,
+        },
+        runtimeId));
 }
 
 template <>
 void Barriers::writeRuntimeBarrier<Attachment>(const std::string &runtimeId, const Barriers::Result<Attachment> &prev, const Barriers::Result<Attachment> &next) {
     // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
     for (const auto &subresourceRange : next.description.subresourceRanges) {
-        m_AttachmentRuntimeBarriers[runtimeId].emplace_back<vk::ImageMemoryBarrier2>({
-            .srcStageMask = prev.flags.stage,
-            .srcAccessMask = prev.flags.access,
-            .dstStageMask = next.flags.stage,
-            .dstAccessMask = next.flags.access,
-            .oldLayout = prev.flags.layout,
-            .newLayout = next.flags.layout,
-            .subresourceRange = subresourceRange,
-        });
+        m_AttachmentRuntimeBarriers.emplace_back(std::make_tuple(
+            vk::ImageMemoryBarrier2{
+                .srcStageMask = prev.flags.stage,
+                .srcAccessMask = prev.flags.access,
+                .dstStageMask = next.flags.stage,
+                .dstAccessMask = next.flags.access,
+                .oldLayout = prev.flags.layout,
+                .newLayout = next.flags.layout,
+                .subresourceRange = subresourceRange,
+            },
+            runtimeId));
     }
 }
 
@@ -88,15 +92,17 @@ template <>
 void Barriers::writeRuntimeBarrier<Texture>(const std::string &runtimeId, const Barriers::Result<Texture> &prev, const Barriers::Result<Texture> &next) {
     // FIXME incompatible descriptions are ignored/not-tracked (i.e. subresourceRange)
     for (const auto &subresourceRange : next.description.subresourceRanges) {
-        m_TextureRuntimeBarriers[runtimeId].emplace_back<vk::ImageMemoryBarrier2>({
-            .srcStageMask = prev.flags.stage,
-            .srcAccessMask = prev.flags.access,
-            .dstStageMask = next.flags.stage,
-            .dstAccessMask = next.flags.access,
-            .oldLayout = prev.flags.layout,
-            .newLayout = next.flags.layout,
-            .subresourceRange = subresourceRange,
-        });
+        m_TextureRuntimeBarriers.emplace_back(std::make_tuple(
+            vk::ImageMemoryBarrier2{
+                .srcStageMask = prev.flags.stage,
+                .srcAccessMask = prev.flags.access,
+                .dstStageMask = next.flags.stage,
+                .dstAccessMask = next.flags.access,
+                .oldLayout = prev.flags.layout,
+                .newLayout = next.flags.layout,
+                .subresourceRange = subresourceRange,
+            },
+            runtimeId));
     }
 }
 
@@ -113,16 +119,40 @@ void Barriers::apply(const RenderContext &context, const RenderNode::RuntimeAsso
         elem.buffer = buffer->getData(context.frameInFlight).buffer.getData().buffer;
     }
 
+    for (const auto &[barrier, runtimeId] : m_BufferRuntimeBarriers) {
+        for (const auto &buffer : runtimeAssociations.buffers.at(runtimeId)) {
+            vk::BufferMemoryBarrier2 &elem = bufferBarriers.emplace_back(barrier);
+
+            elem.buffer = buffer->getData(context.frameInFlight).buffer.getData().buffer;
+        }
+    }
+
     for (const auto &[barrier, attachment] : m_AttachmentBarriers) {
         vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
 
         elem.image = attachment->getData(context.frameInFlight).image.getData().image;
     }
 
+    for (const auto &[barrier, runtimeId] : m_AttachmentRuntimeBarriers) {
+        for (const auto &attachment : runtimeAssociations.attachments.at(runtimeId)) {
+            vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+
+            elem.image = attachment->getData(context.frameInFlight).image.getData().image;
+        }
+    }
+
     for (const auto &[barrier, texture] : m_TextureBarriers) {
         vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
 
         elem.image = texture->getData().image.getData().image;
+    }
+
+    for (const auto &[barrier, runtimeId] : m_TextureRuntimeBarriers) {
+        for (const auto &texture : runtimeAssociations.textures.at(runtimeId)) {
+            vk::ImageMemoryBarrier2 &elem = imageBarriers.emplace_back(barrier);
+
+            elem.image = texture->getData().image.getData().image;
+        }
     }
 
     context.command.pipelineBarrier2({
@@ -256,7 +286,7 @@ bool RenderGraph::compile() {
 
         // give invalid functions a noop
         if (!node.runtimeAssociate) {
-            node.runtimeAssociate = [](const RenderContext &context) {
+            node.runtimeAssociate = []() {
                 return RenderNode::RuntimeAssociations{};
             };
         }
@@ -308,9 +338,9 @@ void RenderGraph::execute(const RenderContext &context) const {
     std::vector<RenderNode::RuntimeAssociations> runtimeAssociations(m_ExecutableNodeIds.size());
 
     {
-        ZoneScopedN("RenderGraph/Prepare");
+        ZoneScopedN("RenderGraph/RuntimeAssociate");
         for (std::size_t i = 0; i < m_ExecutableNodeIds.size(); i++) {
-            runtimeAssociations[i] = m_ExecutableNodes[i].runtimeAssociate(context);
+            runtimeAssociations[i] = m_ExecutableNodes[i].runtimeAssociate();
         }
     }
 
