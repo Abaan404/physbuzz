@@ -63,7 +63,7 @@ class DirectedGraph {
         return m_Adjacency.size();
     }
 
-    void cull(const K &preserve) {
+    std::vector<K> cull(const K &preserve) {
         std::unordered_map<K, std::unordered_set<K>> inverseAdjacency;
 
         for (const auto &[node, neighbors] : m_Adjacency) {
@@ -93,12 +93,21 @@ class DirectedGraph {
             }
         }
 
+        std::vector<K> culled;
+        for (const auto &[node, _] : m_Adjacency) {
+            if (!visited.contains(node)) {
+                culled.emplace_back(node);
+            }
+        }
+
         m_Adjacency.clear();
         m_Adjacency.try_emplace(preserve);
 
         for (const auto &[from, to] : edges) {
             insertEdge(from, to);
         }
+
+        return culled;
     }
 
     void clear() {

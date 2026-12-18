@@ -236,7 +236,11 @@ bool RenderGraph::compile() {
     }
 
     // eliminate nodes that do not contribute to the executable graph
-    m_Graph.cull(m_Info.output);
+    std::vector<RenderNodeID> culled = m_Graph.cull(m_Info.output);
+
+    for (const auto &nodeId : culled) {
+        Logger::WARNING("[RenderGraph] Culled render node '{}'", nodeId);
+    }
 
     bool success = true;
 
