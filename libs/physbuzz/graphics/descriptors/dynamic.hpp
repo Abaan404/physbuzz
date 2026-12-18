@@ -15,6 +15,7 @@ class DynamicBuffer : public EventSubject {
         ConstantDynamic,
         StructuredDynamic,
         Indirect,
+        Mesh,
     };
 
     struct Info {

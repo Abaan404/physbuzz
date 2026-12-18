@@ -640,6 +640,10 @@ std::optional<RenderNode::Description<DynamicBuffer>::BarrierFlags> RenderGraph:
         case DynamicBuffer::Type::StructuredDynamic:
             next.access = vk::AccessFlagBits2::eShaderStorageRead;
             break;
+
+        case DynamicBuffer::Type::Mesh:
+            next.access = vk::AccessFlagBits2::eVertexAttributeRead | vk::AccessFlagBits2::eIndexRead;
+            break;
         }
         break;
     case RenderNode::Stage::Compute:
@@ -649,6 +653,7 @@ std::optional<RenderNode::Description<DynamicBuffer>::BarrierFlags> RenderGraph:
             next.access = vk::AccessFlagBits2::eUniformRead;
             break;
 
+        case DynamicBuffer::Type::Mesh:
         case DynamicBuffer::Type::Indirect:
         case DynamicBuffer::Type::Structured:
         case DynamicBuffer::Type::StructuredDynamic:
@@ -720,6 +725,7 @@ std::optional<RenderNode::Description<DynamicBuffer>::BarrierFlags> RenderGraph:
             Logger::ERROR("[RenderGraph] Cannot write to a uniform buffer");
             return std::nullopt;
 
+        case DynamicBuffer::Type::Mesh:
         case DynamicBuffer::Type::Indirect:
         case DynamicBuffer::Type::Structured:
         case DynamicBuffer::Type::StructuredDynamic:

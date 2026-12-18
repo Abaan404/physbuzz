@@ -155,6 +155,7 @@ bool DescriptorLayoutAllocator::write(const Resource<DescriptorLayout> &layout, 
         type = vk::DescriptorType::eUniformBuffer;
         break;
 
+    case DynamicBuffer::Type::Mesh:
     case DynamicBuffer::Type::Indirect:
     case DynamicBuffer::Type::Structured:
         type = vk::DescriptorType::eStorageBuffer;
@@ -536,6 +537,7 @@ bool DescriptorLayoutAllocator::rewrite(const Resource<DescriptorLayout> &layout
         type = vk::DescriptorType::eUniformBuffer;
         break;
 
+    case DynamicBuffer::Type::Mesh:
     case DynamicBuffer::Type::Indirect:
     case DynamicBuffer::Type::Structured:
         type = vk::DescriptorType::eStorageBuffer;

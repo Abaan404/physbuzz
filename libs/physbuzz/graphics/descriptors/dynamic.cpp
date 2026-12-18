@@ -32,7 +32,14 @@ bool DynamicBuffer::build(std::uint64_t size) {
         break;
 
     case Type::Indirect:
-        usage = Buffer::UsageFlags::eIndirectBuffer | Buffer::UsageFlags::eStorageBuffer;
+        usage = Buffer::UsageFlags::eIndirectBuffer |
+                Buffer::UsageFlags::eStorageBuffer;
+        break;
+
+    case Type::Mesh:
+        usage = Buffer::UsageFlags::eVertexBuffer |
+                Buffer::UsageFlags::eIndexBuffer |
+                Buffer::UsageFlags::eStorageBuffer;
         break;
     }
 
