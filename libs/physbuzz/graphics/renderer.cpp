@@ -183,7 +183,7 @@ void Renderer::tick() {
                 .dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
                 .oldLayout = vk::ImageLayout::eUndefined,
                 .newLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
-                .image = m_Depth.getRingData()[m_FrameInFlight].image.getData().image,
+                .image = m_Depth.getData(m_FrameInFlight).image.getData().image,
                 .subresourceRange = {
                     .aspectMask = Image::AspectFlags::eDepth | Image::AspectFlags::eStencil,
                     .baseMipLevel = 0,

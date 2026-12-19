@@ -111,13 +111,11 @@ bool PrefilterCompute::build() {
                     m_Resources.pipeline->updatePushConstants(context, GraphicsPipeline::PushConstantsStageFlags::eAll, std::as_bytes(std::span(&pushConstants, 1)), 0);
 
                     // to constexpr the ceil (TODO cpp23 makes ceil constexpr)
-                    std::uint32_t groupSize = 8;
-                    glm::uvec2 groupCount = {
-                        (mipResolution.x + groupSize - 1) / groupSize,
-                        (mipResolution.y + groupSize - 1) / groupSize,
-                    };
+                    glm::vec3 totalCount = {mipResolution.x, mipResolution.y, 1};
+                    glm::vec3 groupSize = {8, 8, 1};
+                    glm::vec3 groupCount = glm::ceil(totalCount / groupSize);
 
-                    context.command.dispatch(groupCount.x, groupCount.y, 1);
+                    context.command.dispatch(groupCount.x, groupCount.y, groupCount.z);
 
                     mipResolution = glm::max(glm::ivec2{1}, mipResolution / 2);
                 }

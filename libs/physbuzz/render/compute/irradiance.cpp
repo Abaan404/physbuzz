@@ -25,7 +25,7 @@ bool IrradianceCompute::build() {
 
     success &= m_Resources.pipeline->specialize(specialization);
 
-    constexpr glm::vec3 resolution = {128, 64, 1};
+    static constexpr glm::uvec3 resolution = {128, 64, 1};
 
     auto resource = ResourceRegistry<Texture>::insert(
         std::format("{}/irradiance", m_Info.environmentMap.getName()),
@@ -81,13 +81,10 @@ bool IrradianceCompute::build() {
                 App::LayoutAllocator.bind(context, m_Resources.pipeline);
 
                 // to constexpr the ceil (TODO cpp23 makes ceil constexpr)
-                constexpr std::uint32_t groupSize = 8;
-                constexpr glm::uvec2 groupCount = {
-                    (resolution.x + groupSize - 1) / groupSize,
-                    (resolution.y + groupSize - 1) / groupSize,
-                };
+                constexpr glm::uvec3 groupSize = {8, 8, 1};
+                constexpr glm::uvec3 groupCount = (resolution + groupSize - 1u) / groupSize;
 
-                context.command.dispatch(groupCount.x, groupCount.y, 1);
+                context.command.dispatch(groupCount.x, groupCount.y, groupCount.z);
             },
         });
 

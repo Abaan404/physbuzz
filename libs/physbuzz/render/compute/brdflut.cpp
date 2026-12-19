@@ -62,11 +62,9 @@ bool BrdfLutCompute::build() {
                 m_Resources.pipeline->bind(context);
                 App::LayoutAllocator.bind(context, m_Resources.pipeline);
 
-                std::uint32_t groupSize = 8;
-                glm::uvec2 groupCount = {
-                    (resolution.x + groupSize - 1) / groupSize,
-                    (resolution.y + groupSize - 1) / groupSize,
-                };
+                glm::vec3 totalCount = {resolution.x, resolution.y, 1};
+                glm::vec3 groupSize = {8, 8, 1};
+                glm::vec3 groupCount = glm::ceil(totalCount / groupSize);
 
                 context.command.dispatch(groupCount.x, groupCount.y, 1);
             },
