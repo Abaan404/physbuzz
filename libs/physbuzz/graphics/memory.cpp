@@ -177,11 +177,6 @@ bool Buffer::map(vk::CommandBuffer cmd, DeletionQueue *deletion, const std::span
     return true;
 }
 
-bool Image::ViewInfo::operator==(const ViewInfo &other) const {
-    return (this->type == other.type) &&
-           (this->subresourceRange == other.subresourceRange);
-}
-
 std::size_t Image::ViewInfoHash::operator()(const Image::ViewInfo &info) const {
     std::size_t seed = 0;
 

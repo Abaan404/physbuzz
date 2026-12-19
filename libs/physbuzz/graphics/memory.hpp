@@ -107,7 +107,7 @@ class Image {
             .layerCount = 0,
         };
 
-        bool operator==(const ViewInfo &other) const;
+        bool operator==(const ViewInfo &other) const = default;
     };
 
     struct Info {
