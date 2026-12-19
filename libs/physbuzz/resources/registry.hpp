@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../debug/macros.hpp"
 #include "../events/handler.hpp"
 #include "../events/resources.hpp"
 #include "../io/logging.hpp"
@@ -39,6 +40,10 @@ class Resource {
 
     operator const std::string_view() const {
         return getName();
+    }
+
+    bool exists() const {
+        return m_Id != ResourceEmptyID;
     }
 
     T &get() const;
@@ -372,6 +377,7 @@ inline Resource<T> &Resource<T>::operator=(Resource &&other) {
 
 template <typename T>
 inline T &Resource<T>::get() const {
+    PBZ_ASSERT(exists(), "[Resource] Trying to access a null resource.");
     return ResourceRegistry<T>::m_Resources[m_Id];
 }
 

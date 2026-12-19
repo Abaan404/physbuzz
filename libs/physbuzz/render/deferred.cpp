@@ -7,6 +7,7 @@
 #include "../graphics/material.hpp"
 #include "../graphics/renderer.hpp"
 #include "components/lights.hpp"
+#include "compute/animator.hpp"
 #include "shadow.hpp"
 #include <tracy/Tracy.hpp>
 
@@ -20,10 +21,9 @@ bool DeferredRenderer::build() {
     // build pipeline
     Renderer *renderer = m_Scene->getSystem<Renderer>();
     ResourceContext *resourceContext = m_Scene->getSystem<ResourceContext>();
+    Animator *animator = m_Scene->getSystem<Animator>();
 
-    const MaterialAllocator::Resources &materialResources = renderer->getMaterial().getResources();
-
-    if (!buildResources(materialResources)) {
+    if (!buildResources(renderer->getMaterial().getResources())) {
         return false;
     }
 
@@ -48,6 +48,10 @@ bool DeferredRenderer::build() {
     m_Graph.add("builtin/camera", resourceContext->buildCameraNode());
     m_Graph.add("builtin/lights", resourceContext->buildLightsNode());
     m_Graph.add("builtin/batch", m_Batch.getRenderNode());
+
+    m_Graph.merge(animator->getGraph());
+    m_Graph.add("builtin/batch", m_Batch.getRenderNode());
+
     m_Graph.merge(m_Culling.getGraph());
 
     const ShadowRenderer::Resources &shadowResources = m_Scene->getSystem<ShadowRenderer>()->getResources();
@@ -481,10 +485,15 @@ void DeferredRenderer::tick() {
     for (const auto &object : m_Objects) {
         const auto [render, transform] = m_Scene->getComponent<RenderComponent, TransformComponent>(object);
 
-        m_Renderables.emplace_back<Renderable>({
+        Renderable renderable = m_Renderables.emplace_back<Renderable>({
             .model = &render.model,
             .transform = &transform.transform,
         });
+
+        if (m_Scene->containsComponent<AnimationComponent>(object)) {
+            const auto [animation] = m_Scene->getComponent<AnimationComponent>(object);
+            renderable.animatedMesh = animation.animatedMesh;
+        }
     }
 }
 
@@ -668,10 +677,10 @@ std::optional<DeferredRenderer::Resources::Geometry> DeferredRenderer::buildGeom
         return std::nullopt;
     }
 
-    return std::make_optional<Resources::Geometry>({
+    return Resources::Geometry{
         .layout = std::move(*layout),
         .pipeline = std::move(*pipeline),
-    });
+    };
 }
 
 std::optional<DeferredRenderer::Resources::Lighting> DeferredRenderer::buildLightingResources() {
@@ -762,10 +771,10 @@ std::optional<DeferredRenderer::Resources::Lighting> DeferredRenderer::buildLigh
         return std::nullopt;
     }
 
-    return std::make_optional<Resources::Lighting>({
+    return Resources::Lighting{
         .layout = std::move(*layout),
         .pipeline = std::move(*pipeline),
-    });
+    };
 }
 
 } // namespace Physbuzz

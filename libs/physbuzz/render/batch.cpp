@@ -7,7 +7,6 @@
 #include "../graphics/pipeline.hpp"
 #include <format>
 #include <glm/gtc/matrix_inverse.hpp>
-#include <ranges>
 #include <tracy/Tracy.hpp>
 
 namespace Physbuzz {
@@ -60,23 +59,76 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
                 },
             },
         },
+        .runtimeDescription = {
+            .buffers = {
+                .input = {
+                    {
+                        "builtin/animated_meshes",
+                        {
+                            {
+                                .type = DynamicBuffer::Type::Structured,
+                            },
+                            {
+                                .stage = RenderNode::Stage::Transfer,
+                            },
+                        },
+                    },
+                },
+            },
+        },
+        .runtimeAssociate = [this, &renderables]() {
+            ZoneScopedN("BatchGenerator/RuntimeAssociate");
+
+            std::vector<const DynamicBuffer *> animatedMeshes;
+            animatedMeshes.reserve(renderables.size());
+
+            for (const auto &renderable : renderables) {
+                if (renderable.animatedMesh.exists()) {
+                    animatedMeshes.emplace_back(&renderable.animatedMesh.get());
+                }
+            }
+
+            return RenderNode::RuntimeAssociations{
+                .buffers = {
+                    {
+                        "builtin/animated_meshes",
+                        std::move(animatedMeshes),
+                    },
+                },
+            };
+        },
         .prepare = [this, &renderables](const RenderContext &context) {
             ZoneScopedN("BatchGenerator/Prepare");
 
             std::size_t instanceBufferCount = 0;
 
-            // store a map of each mesh to the objects it corresponds to
-            std::unordered_map<Resource<Mesh>, std::vector<std::size_t>> meshes;
-            for (std::size_t i = 0; i < renderables.size(); i++) {
-                const Model::Info &info = renderables[i].model->getInfo();
+            std::unordered_map<const Buffer *, std::tuple<const Mesh::Info *, std::vector<std::size_t>>> meshes;
 
-                meshes[info.mesh].emplace_back(i);
-                instanceBufferCount += info.mesh->getInfo().submeshes.size();
+            for (std::size_t i = 0; i < renderables.size(); i++) {
+                const Renderable &renderable = renderables[i];
+
+                Resource<Mesh> mesh = renderable.model->getInfo().mesh;
+
+                const Buffer *buffer = nullptr;
+                const Mesh::Info &meshInfo = mesh->getInfo();
+
+                // TODO use cpp23 transfrom().value_or()
+                if (renderable.animatedMesh.exists()) {
+                    buffer = &renderable.animatedMesh->getData(context.frameInFlight).buffer;
+                } else {
+                    buffer = &mesh->getBuffer();
+                }
+
+                auto &[_, instances] = meshes.try_emplace(buffer, &meshInfo, std::vector<std::size_t>{}).first->second;
+                instances.emplace_back(i);
+
+                instanceBufferCount += meshInfo.submeshes.size();
             }
 
             std::size_t indirectBufferCount = 0;
-            for (const auto &[mesh, instances] : meshes) {
-                indirectBufferCount += mesh->getInfo().submeshes.size();
+            for (const auto &[_, entry] : meshes) {
+                auto [meshInfo, _1] = entry;
+                indirectBufferCount += meshInfo->submeshes.size();
             }
 
             m_InstanceObjects.clear();
@@ -95,13 +147,15 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
             std::size_t indirectOffset = 0;
 
             // prepare buffers for execution
-            for (const auto &[mesh, instances] : meshes) {
+            for (const auto &[buffer, list] : meshes) {
+                auto [meshInfo, instances] = list;
+
                 std::uint32_t instanceCount = instances.size();
-                std::size_t submeshCount = mesh->getInfo().submeshes.size();
+                std::size_t submeshCount = meshInfo->submeshes.size();
 
                 // calculate each submeshes draw calls and store them
                 for (std::size_t submeshIdx = 0; submeshIdx < submeshCount; submeshIdx++) {
-                    const Mesh::SubMesh &submesh = mesh->getInfo().submeshes[submeshIdx];
+                    const Mesh::SubMesh &submesh = meshInfo->submeshes[submeshIdx];
 
                     // use the firstInstance to lookup the correct object data in the buffer
                     std::uint32_t firstInstance = submeshIdx * instanceCount + meshOffset;
@@ -119,24 +173,24 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
                 for (const auto &instance : instances) {
                     const Renderable &renderable = renderables[instance];
 
-                    const Model::Info &info = renderable.model->getInfo();
-                    const Skeleton::Info &skeletonInfo = info.skeleton->getInfo();
+                    const Model::Info &modelInfo = renderable.model->getInfo();
+                    const Skeleton::Info &skeletonInfo = modelInfo.skeleton->getInfo();
 
                     std::fill_n(std::back_inserter(m_InstanceObjects), submeshCount, instance);
 
                     for (std::size_t submeshIdx = 0; submeshIdx < submeshCount; submeshIdx++) {
-                        const Mesh::SubMesh &submesh = mesh->getInfo().submeshes[submeshIdx];
+                        const Mesh::SubMesh &submesh = meshInfo->submeshes[submeshIdx];
 
                         const glm::mat4 &transform = renderable.transform->getModel() * skeletonInfo.nodes[submesh.nodeIndex].transform;
                         const glm::mat4 &normalTransform = renderable.transform->getNormal() * skeletonInfo.nodes[submesh.nodeIndex].normalTransform;
 
-                        const AABB::Info &aabb = submesh.bounding.withTransform(transform).getInfo();
+                        const AABB::Info &aabb = submesh.bounding.withTransform(*renderable.transform).getInfo();
 
                         // equivalent to instanceIdx + (submeshIdx * instanceCount + meshOffset) (aka firstInstance)
                         m_InstanceBuffer.emplace_back<InstanceData>({
                             .model = transform,
                             .normal = normalTransform,
-                            .materialIdx = context.materialAllocator->query(info.materials[info.submeshMaterialIndices[submeshIdx]]),
+                            .materialIdx = context.materialAllocator->query(modelInfo.materials[modelInfo.submeshMaterialIndices[submeshIdx]]),
                             .bounding = {
                                 .min = aabb.min,
                                 .max = aabb.max,
@@ -146,7 +200,7 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
                 }
 
                 // mesh has been evaluated, own this resource ref for execute()
-                m_IndirectMeshes.emplace_back(std::make_tuple(std::move(mesh), indirectOffset));
+                m_IndirectMeshes.emplace_back(std::make_tuple(buffer, meshInfo, indirectOffset));
 
                 meshOffset += instanceCount * submeshCount;
                 indirectOffset += submeshCount;
@@ -183,29 +237,22 @@ bool RenderBatch::destroy() {
 }
 
 void RenderBatch::draw(const RenderContext &context) const {
-    ZoneScopedN("BatchGenerator/Draw");
-
-    for (const auto &[mesh, indirectOffset] : m_IndirectMeshes) {
-        mesh->bind(context);
-
-        context.command.drawIndexedIndirect(
-            indirect->getData(context.frameInFlight).buffer.getData().buffer,
-            indirectOffset * sizeof(vk::DrawIndexedIndirectCommand),
-            mesh->getInfo().submeshes.size(),
-            sizeof(vk::DrawIndexedIndirectCommand));
-    }
+    draw(context, m_Indirect, 0);
 }
 
 void RenderBatch::draw(const RenderContext &context, const Resource<DynamicBuffer> &indirect, std::uint64_t offset) const {
     ZoneScopedN("BatchGenerator/Draw");
 
-    for (const auto &[mesh, indirectOffset] : m_IndirectMeshes) {
-        mesh->bind(context);
+    for (const auto &[buffer, meshInfo, indirectOffset] : m_IndirectMeshes) {
+        std::uint64_t vertexSize = meshInfo->vertexCount * sizeof(std::byte) * meshInfo->description->getInfo().size;
+
+        context.command.bindVertexBuffers(0, buffer->getData().buffer, {0});
+        context.command.bindIndexBuffer(buffer->getData().buffer, vertexSize, vk::IndexType::eUint32);
 
         context.command.drawIndexedIndirect(
             indirect->getData(context.frameInFlight).buffer.getData().buffer,
             indirectOffset * sizeof(vk::DrawIndexedIndirectCommand) + offset,
-            mesh->getInfo().submeshes.size(),
+            meshInfo->submeshes.size(),
             sizeof(vk::DrawIndexedIndirectCommand));
     }
 }

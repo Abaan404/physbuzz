@@ -8,6 +8,7 @@
 #include "../graphics/renderer.hpp"
 #include "components/camera.hpp"
 #include "components/lights.hpp"
+#include "compute/animator.hpp"
 #include "shadow.hpp"
 #include <tracy/Tracy.hpp>
 
@@ -20,6 +21,7 @@ ForwardRenderer::ForwardRenderer(Scene *scene, const Info &info)
 bool ForwardRenderer::build() {
     Renderer *renderer = m_Scene->getSystem<Renderer>();
     ResourceContext *resourceContext = m_Scene->getSystem<ResourceContext>();
+    Animator *animator = m_Scene->getSystem<Animator>();
 
     if (!buildResources(renderer->getMaterial().getResources())) {
         Logger::ERROR("[ForwardRenderer] Could not build forward pipeline.");
@@ -54,7 +56,10 @@ bool ForwardRenderer::build() {
 
     m_Graph.add("builtin/camera", resourceContext->buildCameraNode());
     m_Graph.add("builtin/lights", resourceContext->buildLightsNode());
+
+    m_Graph.merge(animator->getGraph());
     m_Graph.add("builtin/batch", m_Batch.getRenderNode());
+
     m_Graph.merge(m_Culling.getGraph());
 
     const ResourceContext::Resources &resources = resourceContext->getResouces();
@@ -353,10 +358,15 @@ void ForwardRenderer::tick() {
     for (const auto &object : m_Objects) {
         const auto [render, transform] = m_Scene->getComponent<RenderComponent, TransformComponent>(object);
 
-        m_Renderables.emplace_back<Renderable>({
+        Renderable &renderable = m_Renderables.emplace_back<Renderable>({
             .model = &render.model,
             .transform = &transform.transform,
         });
+
+        if (m_Scene->containsComponent<AnimationComponent>(object)) {
+            const auto [animation] = m_Scene->getComponent<AnimationComponent>(object);
+            renderable.animatedMesh = animation.animatedMesh;
+        }
     }
 }
 

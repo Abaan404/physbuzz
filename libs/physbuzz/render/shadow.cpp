@@ -4,6 +4,7 @@
 #include "../ecs/scene.hpp"
 #include "../graphics/layout.hpp"
 #include "components/lights.hpp"
+#include "compute/animator.hpp"
 #include <tracy/Tracy.hpp>
 
 namespace Physbuzz {
@@ -321,10 +322,15 @@ void ShadowRenderer::tick() {
     for (const auto &object : m_Objects) {
         const auto [shadow, transform] = m_Scene->getComponent<ShadowComponent, TransformComponent>(object);
 
-        m_Renderables.emplace_back<Renderable>({
+        Renderable &renderable = m_Renderables.emplace_back<Renderable>({
             .model = &shadow.model,
             .transform = &transform.transform,
         });
+
+        if (m_Scene->containsComponent<AnimationComponent>(object)) {
+            const auto [animation] = m_Scene->getComponent<AnimationComponent>(object);
+            renderable.animatedMesh = animation.animatedMesh;
+        }
     }
 }
 
@@ -466,11 +472,11 @@ std::optional<ShadowRenderer::Resources::Directional> ShadowRenderer::buildDirec
         return std::nullopt;
     }
 
-    return std::make_optional<Resources::Directional>({
+    return Resources::Directional{
         .attachment = std::move(*attachment),
         .layout = std::move(*layout),
         .pipeline = std::move(*pipeline),
-    });
+    };
 }
 
 std::optional<ShadowRenderer::Resources::Point> ShadowRenderer::buildPointResources(const glm::uvec2 &resolution) {
@@ -583,11 +589,11 @@ std::optional<ShadowRenderer::Resources::Point> ShadowRenderer::buildPointResour
         return std::nullopt;
     }
 
-    return std::make_optional<Resources::Point>({
+    return Resources::Point{
         .attachment = std::move(*attachment),
         .layout = std::move(*layout),
         .pipeline = std::move(*pipeline),
-    });
+    };
 }
 
 } // namespace Physbuzz

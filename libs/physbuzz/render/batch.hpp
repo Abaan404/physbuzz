@@ -1,18 +1,17 @@
 #pragma once
 
+#include "../graphics/mesh.hpp"
 #include "../graphics/rendergraph.hpp"
 
 namespace Physbuzz {
 
 class Model;
 class Transform;
-class DynamicBuffer;
-class DescriptorLayout;
-class Mesh;
 
 struct Renderable {
     Model *model;
     Transform *transform;
+    Resource<DynamicBuffer> animatedMesh;
 };
 
 class RenderBatch {
@@ -62,7 +61,7 @@ class RenderBatch {
     std::vector<std::size_t> m_InstanceObjects;
 
     std::vector<vk::DrawIndexedIndirectCommand> m_IndirectBuffer;
-    std::vector<std::tuple<Resource<Mesh>, std::size_t>> m_IndirectMeshes;
+    std::vector<std::tuple<const Buffer *, const Mesh::Info *, std::size_t>> m_IndirectMeshes;
 
     Resource<DynamicBuffer> m_Instance;
     Resource<DynamicBuffer> m_Indirect;

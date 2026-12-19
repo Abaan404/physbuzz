@@ -25,6 +25,7 @@
 #include <physbuzz/graphics/transfer.hpp>
 #include <physbuzz/misc/context.hpp>
 #include <physbuzz/physics/dynamics.hpp>
+#include <physbuzz/render/compute/animator.hpp>
 #include <physbuzz/render/deferred.hpp>
 #include <physbuzz/render/forward.hpp>
 #include <physbuzz/render/shadow.hpp>
@@ -117,7 +118,7 @@ void Game::build() {
         },
         Physbuzz::RenderGraph{{}});
 
-    Physbuzz::TransferBatch batch = {{}};
+    Physbuzz::TransferBatch batch;
 
     Physbuzz::Geometry<Physbuzz::Model::Vertex> cube = ModelCube::build();
     Physbuzz::Geometry<Physbuzz::Model::Vertex> square = ModelSquare::build();
@@ -275,6 +276,9 @@ void Game::build() {
 
     Physbuzz::ResourceContext *resourceContext = Physbuzz::App::GScene.createSystem<Physbuzz::ResourceContext>();
     resourceContext->setCamera(playerId);
+
+    Physbuzz::Animator *animator = Physbuzz::App::GScene.createSystem<Physbuzz::Animator>(
+        Physbuzz::Animator::Info{});
 
     Physbuzz::ShadowRenderer *shadow = Physbuzz::App::GScene.createSystem<Physbuzz::ShadowRenderer>(
         Physbuzz::ShadowRenderer::Info{
@@ -517,7 +521,12 @@ void Game::loop() {
     while (m_IsRunning && !window->shouldClose()) {
         Physbuzz::App::GScene.tickSystem<Physbuzz::Dynamics, Collision>();
         Physbuzz::App::GScene.tickSystem<Physbuzz::InputEvents>();
-        Physbuzz::App::GScene.tickSystem<Physbuzz::ForwardRenderer, Physbuzz::ShadowRenderer, InterfaceManager, Physbuzz::Renderer>();
+        Physbuzz::App::GScene.tickSystem<
+            Physbuzz::Animator,
+            Physbuzz::ForwardRenderer,
+            Physbuzz::ShadowRenderer,
+            InterfaceManager,
+            Physbuzz::Renderer>();
     }
 }
 

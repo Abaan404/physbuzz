@@ -1,6 +1,7 @@
 #include "model.hpp"
 
 #include <physbuzz/graphics/transfer.hpp>
+#include <physbuzz/render/compute/animator.hpp>
 #include <physbuzz/render/shadow.hpp>
 
 template <>
@@ -17,7 +18,7 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
         }},
     };
 
-    Physbuzz::TransferBatch batch = {{}};
+    Physbuzz::TransferBatch batch;
     std::optional<Physbuzz::Model::Result> result = render.model.load(info.model.path, batch, info.model.flipUVs);
 
     if (!result) {
@@ -58,8 +59,6 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
         return object;
     }
 
-    scene.getSystem<Physbuzz::Transfer>()->submit(batch);
-
     Physbuzz::ShadowComponent shadow = {
         .model = {{
             .mesh = *shadowMesh,
@@ -69,6 +68,21 @@ Physbuzz::ObjectID ObjectBuilder::create(Physbuzz::Scene &scene, Physbuzz::Objec
     };
 
     scene.setComponent(object, render, shadow);
+
+    if (!modelInfo.animations.empty()) {
+        // TODO only load the first animation
+        const Physbuzz::Resource<Physbuzz::Mesh> &mesh = render.model.getInfo().mesh;
+        auto animatedMesh = mesh->buildDynamicBuffer(std::format("{}/animation/1", mesh.getName()), batch);
+
+        Physbuzz::AnimationComponent animation = {
+            .animation = modelInfo.animations.front(),
+            .animatedMesh = std::move(*animatedMesh),
+        };
+
+        scene.setComponent(object, animation);
+    }
+
+    scene.getSystem<Physbuzz::Transfer>()->submit(batch);
 
     return object;
 }
