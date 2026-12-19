@@ -184,7 +184,7 @@ bool RenderBatch::build(const std::vector<Renderable> &renderables) {
                         const glm::mat4 &transform = renderable.transform->getModel() * skeletonInfo.nodes[submesh.nodeIndex].transform;
                         const glm::mat4 &normalTransform = renderable.transform->getNormal() * skeletonInfo.nodes[submesh.nodeIndex].normalTransform;
 
-                        const AABB::Info &aabb = submesh.bounding.withTransform(*renderable.transform).getInfo();
+                        const AABB::Info &aabb = submesh.bounding.withTransform(transform).getInfo();
 
                         // equivalent to instanceIdx + (submeshIdx * instanceCount + meshOffset) (aka firstInstance)
                         m_InstanceBuffer.emplace_back<InstanceData>({

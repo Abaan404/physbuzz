@@ -19,6 +19,7 @@ class AABB {
     bool intersects(const AABB &aabb) const;
 
     AABB withTransform(const Transform &transform) const;
+    AABB withTransform(const glm::mat4 &transform) const;
 
     void update(const Info &info);
 
