@@ -57,8 +57,8 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
     Assimp::Importer importer;
 
     std::uint32_t flags = aiProcess_Triangulate | aiProcess_CalcTangentSpace | aiProcess_LimitBoneWeights;
-    static_assert(AI_LMW_MAX_WEIGHTS == sizeof(Skeleton::VertexSkin::joints) / sizeof(decltype(Skeleton::VertexSkin::joints)::value_type));
-    static_assert(AI_LMW_MAX_WEIGHTS == sizeof(Skeleton::VertexSkin::weights) / sizeof(decltype(Skeleton::VertexSkin::weights)::value_type));
+    static_assert(AI_LMW_MAX_WEIGHTS == sizeof(VertexSkin::joints) / sizeof(decltype(VertexSkin::joints)::value_type));
+    static_assert(AI_LMW_MAX_WEIGHTS == sizeof(VertexSkin::weights) / sizeof(decltype(VertexSkin::weights)::value_type));
 
     if (flipUVs) {
         flags |= aiProcess_FlipUVs;
@@ -147,7 +147,7 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
                 return std::nullopt;
             }
 
-            if (!(*resource)->write(std::move(result.mesh.geometry), batch)) {
+            if (!(*resource)->write(std::move(result.mesh.geometry), std::move(result.mesh.skins), batch)) {
                 Logger::ERROR("[Model] Failed to write mesh resource {}.", name);
                 return std::nullopt;
             }
@@ -167,10 +167,6 @@ std::optional<Model::Result> Model::load(const std::filesystem::path &path, Tran
             if (!resource) {
                 Logger::ERROR("[Model] Failed to build skeleton resource {}.", name);
                 return std::nullopt;
-            }
-
-            if (!result.mesh.skins.empty() && !(*resource)->write(std::move(result.mesh.skins), batch)) {
-                Logger::WARNING("[Model] Failed to write skeleton skin in resource {}.", name);
             }
         }
 
@@ -333,9 +329,11 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
             .vertexCount = 0,
             .indexCount = 0,
             .submeshes = {},
+            .withSkinning = false,
         },
         .submeshMaterialIndices = {},
         .geometry = {},
+        .skins = {},
     };
 
     std::vector<std::tuple<int, const aiNode *, glm::mat4>> stack;
@@ -392,6 +390,8 @@ Model::MeshResult Model::processMesh(const aiNode *root, const aiScene *aiscene)
         result.geometry.indices.insert(result.geometry.indices.end(), submesh.indices.begin(), submesh.indices.end());
         result.skins.insert(result.skins.end(), submesh.skins.begin(), submesh.skins.end());
     }
+
+    result.meshInfo.withSkinning = !result.skins.empty();
 
     result.skeletonInfo.joints.resize(m_JointsByName.size());
 
@@ -473,7 +473,7 @@ Model::SubMeshResult Model::processSubMesh(const aiMesh *aimesh) {
             }
 
             for (const auto &weight : std::span(bone->mWeights, bone->mNumWeights)) {
-                Skeleton::VertexSkin &skin = result.skins[weight.mVertexId];
+                VertexSkin &skin = result.skins[weight.mVertexId];
 
                 for (int slot = 0; slot < AI_LMW_MAX_WEIGHTS; ++slot) {
                     if (skin.joints[slot] < 0) {

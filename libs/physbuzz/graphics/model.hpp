@@ -32,6 +32,11 @@ class Model {
         static VertexDescription Description;
     };
 
+    struct VertexSkin {
+        std::array<int, 4> joints;
+        std::array<float, 4> weights;
+    };
+
     struct Info {
         Resource<Mesh> mesh;
         Resource<Skeleton> skeleton;
@@ -60,7 +65,7 @@ class Model {
         std::vector<std::size_t> submeshMaterialIndices;
 
         Geometry<Vertex> geometry;
-        std::vector<Skeleton::VertexSkin> skins;
+        std::vector<VertexSkin> skins;
     };
 
     struct AnimationResult {
@@ -94,8 +99,7 @@ class Model {
 
         std::vector<Vertex> vertices;
         std::vector<Index> indices;
-
-        std::vector<Skeleton::VertexSkin> skins;
+        std::vector<VertexSkin> skins;
     };
 
     Info m_Info;

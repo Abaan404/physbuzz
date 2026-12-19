@@ -1,6 +1,5 @@
 #include "mesh.hpp"
 
-#include "defines.hpp"
 #include "transfer.hpp"
 #include <tracy/Tracy.hpp>
 
@@ -51,6 +50,10 @@ bool Mesh::build() {
 
     success &= m_Buffer.build(vertexSize + indexSize);
 
+    if (m_Info.withSkinning) {
+        success &= m_SkinBuffer.build(vertexSize);
+    }
+
     if (!success) {
         destroy();
         return false;
@@ -64,10 +67,48 @@ bool Mesh::destroy() {
 
     success &= m_Buffer.destroy();
 
+    if (m_Info.withSkinning) {
+        success &= m_SkinBuffer.destroy();
+    }
+
     return success;
 }
 
-bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&indices, TransferBatch &batch) {
+std::optional<Resource<DynamicBuffer>> Mesh::buildDynamicBuffer(const std::string &name, TransferBatch &batch) {
+    std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
+    std::uint64_t indexSize = m_Info.indexCount * sizeof(Index);
+
+    auto dynamic = ResourceRegistry<DynamicBuffer>::insert(
+        name,
+        {{
+            .type = DynamicBuffer::Type::Mesh,
+        }},
+        vertexSize + indexSize);
+
+    if (!dynamic) {
+        return std::nullopt;
+    }
+
+    bool success = true;
+
+    for (const auto &buffer : (*dynamic)->getRingData()) {
+        success &= batch.add<TransferBufferCopy>({
+            .srcBuffer = m_Buffer,
+            .dstBuffer = buffer.buffer,
+            .regions = {{
+                .size = vertexSize + indexSize,
+            }},
+        });
+    }
+
+    if (!success) {
+        return std::nullopt;
+    }
+
+    return dynamic;
+}
+
+bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&indices, std::vector<std::byte> &&skins, TransferBatch &batch) {
     bool success = true;
 
     std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
@@ -84,15 +125,15 @@ bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&ind
         .offset = vertexSize,
     });
 
+    if (m_Info.withSkinning) {
+        success &= batch.add<TransferBufferWrite>({
+            .buffer = m_SkinBuffer,
+            .bytes = std::move(skins),
+            .offset = 0,
+        });
+    }
 
     return success;
-}
-
-void Mesh::bind(const RenderContext &context) const {
-    std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
-
-    context.command.bindVertexBuffers(0, m_Buffer.getData().buffer, {0});
-    context.command.bindIndexBuffer(m_Buffer.getData().buffer, vertexSize, vk::IndexType::eUint32);
 }
 
 const Mesh::Info &Mesh::getInfo() const {
@@ -101,6 +142,10 @@ const Mesh::Info &Mesh::getInfo() const {
 
 const Buffer &Mesh::getBuffer() const {
     return m_Buffer;
+}
+
+const Buffer &Mesh::getSkinBuffer() const {
+    return m_SkinBuffer;
 }
 
 } // namespace Physbuzz

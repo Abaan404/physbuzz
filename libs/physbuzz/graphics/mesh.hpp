@@ -1,7 +1,8 @@
 #pragma once
 
 #include "../math/bounding.hpp"
-#include "../resources/defines.hpp"
+#include "../resources/registry.hpp"
+#include "descriptors/dynamic.hpp"
 #include "memory.hpp"
 
 namespace Physbuzz {
@@ -72,6 +73,7 @@ class Mesh {
         std::uint32_t indexCount;
 
         std::vector<SubMesh> submeshes;
+        bool withSkinning = false;
     };
 
     Mesh(const Info &info);
@@ -79,8 +81,15 @@ class Mesh {
     bool build();
     bool destroy();
 
-    template <typename T>
-    bool write(Geometry<T> &&geometry, TransferBatch &batch) {
+    std::optional<Resource<DynamicBuffer>> buildDynamicBuffer(const std::string &name, TransferBatch &batch);
+
+    template <typename G>
+    bool write(Geometry<G> &&geometry, TransferBatch &batch) {
+        return write(std::move(geometry), std::vector<std::byte>{}, batch);
+    }
+
+    template <typename G, typename T>
+    bool write(Geometry<G> &&geometry, std::vector<T> &&skins, TransferBatch &batch) {
         std::vector<std::byte> vertexBytes(
             reinterpret_cast<std::byte *>(geometry.vertices.data()),
             reinterpret_cast<std::byte *>(geometry.vertices.data() + geometry.vertices.size()));
@@ -89,15 +98,18 @@ class Mesh {
             reinterpret_cast<std::byte *>(geometry.indices.data()),
             reinterpret_cast<std::byte *>(geometry.indices.data() + geometry.indices.size()));
 
-        return write(std::move(vertexBytes), std::move(indexBytes), batch);
+        std::vector<std::byte> skinsBytes(
+            reinterpret_cast<std::byte *>(skins.data()),
+            reinterpret_cast<std::byte *>(skins.data() + skins.size()));
+
+        return write(std::move(vertexBytes), std::move(indexBytes), std::move(skinsBytes), batch);
     }
 
-    bool write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&indices, TransferBatch &batch);
-
-    void bind(const RenderContext &context) const;
+    bool write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&indices, std::vector<std::byte> &&skins, TransferBatch &batch);
 
     const Info &getInfo() const;
     const Buffer &getBuffer() const;
+    const Buffer &getSkinBuffer() const;
 
   private:
     Info m_Info;
@@ -105,6 +117,10 @@ class Mesh {
     Buffer m_Buffer = {{
         .usage = Buffer::UsageFlags::eVertexBuffer |
                  Buffer::UsageFlags::eIndexBuffer,
+    }};
+
+    Buffer m_SkinBuffer = {{
+        .usage = Buffer::UsageFlags::eStorageBuffer,
     }};
 };
 
