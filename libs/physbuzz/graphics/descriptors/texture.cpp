@@ -140,11 +140,17 @@ bool Texture::rebuild(const RenderContext &context, const glm::uvec3 &size) {
 }
 
 bool Texture::write(const ImageFile::Info &imageFile, TransferBatch &batch) {
-    return batch.add(m_Data.image, imageFile);
+    return batch.add<TransferImageFileWrite>({
+        .image = m_Data.image,
+        .imageFile = imageFile,
+    });
 }
 
 bool Texture::write(std::vector<std::byte> &&bytes, TransferBatch &batch) {
-    return batch.add(m_Data.image, std::move(bytes));
+    return batch.add<TransferImageWrite>({
+        .image = m_Data.image,
+        .bytes = bytes,
+    });
 }
 
 const Texture::Info &Texture::getInfo() const {

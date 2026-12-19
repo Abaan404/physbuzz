@@ -7,49 +7,76 @@
 
 namespace Physbuzz {
 
-TransferBatch::TransferBatch(const Info &info)
-    : m_Info(info) {}
+template <>
+bool TransferBatch::add<TransferBufferCopy>(TransferBufferCopy &&transfer) {
+    if (transfer.regions.empty()) {
+        Logger::WARNING("[TransferBatch] Trying to copy empty regions");
+        return false;
+    }
 
-bool TransferBatch::add(const Buffer &buffer, std::vector<std::byte> &&bytes, std::uint64_t offset) {
-    if (buffer.getData().bufferInfo.size < bytes.size() + offset) {
+    for (const auto &region : transfer.regions) {
+        if (transfer.srcBuffer.getData().bufferInfo.size < region.size + region.srcOffset) {
+            Logger::ERROR(
+                "[TransferBatch] Failed to copy srcBuffer using bytes ({}) and offset ({}) of size ({})",
+                region.size,
+                region.srcOffset,
+                transfer.srcBuffer.getData().bufferInfo.size);
+
+            return false;
+        }
+
+        if (transfer.dstBuffer.getData().bufferInfo.size < region.size + region.dstOffset) {
+            Logger::ERROR(
+                "[TransferBatch] Failed to copy dstBuffer using bytes ({}) and offset ({}) of size ({})",
+                region.size,
+                region.dstOffset,
+                transfer.dstBuffer.getData().bufferInfo.size);
+
+            return false;
+        }
+    }
+
+    m_BufferCopies.emplace_back(transfer);
+
+    return true;
+}
+
+template <>
+bool TransferBatch::add<TransferBufferWrite>(TransferBufferWrite &&transfer) {
+    if (transfer.buffer.getData().bufferInfo.size < transfer.bytes.size() + transfer.offset) {
         Logger::ERROR(
             "[TransferBatch] Failed to map buffer using bytes ({}) and offset ({}) of size ({})",
-            bytes.size(),
-            offset,
-            buffer.getData().bufferInfo.size);
+            transfer.bytes.size(),
+            transfer.offset,
+            transfer.buffer.getData().bufferInfo.size);
 
         return false;
     }
 
-    m_Info.buffers.emplace_back<BufferWrite>({
-        .buffer = buffer,
-        .bytes = bytes,
-        .offset = offset,
-    });
+    m_BufferWrites.emplace_back(transfer);
 
     return true;
 }
 
-bool TransferBatch::add(const Image &image, std::vector<std::byte> &&bytes) {
+template <>
+bool TransferBatch::add<TransferImageWrite>(TransferImageWrite &&transfer) {
     // TODO bounds checking
 
-    m_Info.images.emplace_back<ImageWrite>({
-        .image = image,
-        .bytes = bytes,
-    });
+    m_ImageWrites.emplace_back(transfer);
 
     return true;
 }
 
-bool TransferBatch::add(const Image &image, const ImageFile::Info &imageFile) {
-    ImageFile file = {imageFile};
+template <>
+bool TransferBatch::add<TransferImageFileWrite>(TransferImageFileWrite &&transfer) {
+    ImageFile file = {transfer.imageFile};
 
     if (!file.readMeta()) {
         return false;
     }
 
     const ImageFile::Data &imageFileData = file.getData();
-    const Image::Data &imageData = image.getData();
+    const Image::Data &imageData = transfer.image.getData();
 
     if (imageData.imageInfo.extent.width != imageFileData.meta.resolution.x ||
         imageData.imageInfo.extent.height != imageFileData.meta.resolution.y ||
@@ -58,21 +85,34 @@ bool TransferBatch::add(const Image &image, const ImageFile::Info &imageFile) {
         return false;
     }
 
-    if (image.getInfo().arrayLayers != imageFile.files.size()) {
-        Logger::ERROR("[TransferBatch] Image needs {} array layers to be written.", image.getInfo().arrayLayers);
+    if (transfer.image.getInfo().arrayLayers != transfer.imageFile.files.size()) {
+        Logger::ERROR("[TransferBatch] Image needs {} array layers to be written.", transfer.image.getInfo().arrayLayers);
         return false;
     }
 
-    m_Info.imageFiles.emplace_back<ImageFileWrite>({
-        .image = image,
-        .imageFile = imageFile,
-    });
+    m_ImageFileWrites.emplace_back(transfer);
 
     return true;
 }
 
-const TransferBatch::Info &TransferBatch::getInfo() const {
-    return m_Info;
+template <>
+const std::vector<TransferBufferCopy> &TransferBatch::get() const {
+    return m_BufferCopies;
+}
+
+template <>
+const std::vector<TransferBufferWrite> &TransferBatch::get() const {
+    return m_BufferWrites;
+}
+
+template <>
+const std::vector<TransferImageWrite> &TransferBatch::get() const {
+    return m_ImageWrites;
+}
+
+template <>
+const std::vector<TransferImageFileWrite> &TransferBatch::get() const {
+    return m_ImageFileWrites;
 }
 
 Transfer::Transfer(Scene *scene, const Info &info)
@@ -108,13 +148,15 @@ bool Transfer::destroy() {
 
 template <typename T>
 void Transfer::submit(
-    const std::vector<T> &writes,
+    const TransferBatch &batch,
     std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const T &)> record) {
 
     DeletionQueue transientQueue;
 
+    const std::vector<T> &processes = batch.get<T>();
+
     std::size_t idx = 0;
-    while (idx < writes.size()) {
+    while (idx < processes.size()) {
         ZoneScopedN("Transfer/Submit/Batch");
         std::size_t chunkSize = 0;
         vk::CommandBuffer submit = nullptr;
@@ -133,8 +175,8 @@ void Transfer::submit(
             .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
         }));
 
-        while (idx < writes.size() && chunkSize < m_Info.maxChunkSize) {
-            chunkSize += record(submit, transientQueue, writes.at(idx));
+        while (idx < processes.size() && chunkSize < m_Info.maxChunkSize) {
+            chunkSize += record(submit, transientQueue, processes.at(idx));
             idx++;
         }
 
@@ -162,7 +204,7 @@ void Transfer::submit(
 
 template <typename T, typename Result>
 void Transfer::submit(
-    const std::vector<T> &writes,
+    const TransferBatch &batch,
     std::function<std::optional<Result>(const T &)> prepare,
     std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const T &, const Result &)> record) {
 
@@ -173,10 +215,12 @@ void Transfer::submit(
     std::condition_variable completedCondition;
     std::vector<std::tuple<std::size_t, std::optional<Result>>> completed;
 
-    for (std::size_t i = 0; i < writes.size(); i++) {
+    const std::vector<T> processes = batch.get<T>();
+
+    for (std::size_t i = 0; i < batch.get<T>().size(); i++) {
         threads.push_back(
-            std::jthread([&prepare, &writes, &completed, &completedCondition, &completedMutex, i]() {
-                const T &write = writes.at(i);
+            std::jthread([&prepare, &processes, &completed, &completedCondition, &completedMutex, i]() {
+                const T &write = processes.at(i);
                 const std::optional<Result> &result = prepare(write);
 
                 {
@@ -219,7 +263,7 @@ void Transfer::submit(
             completed.pop_back();
 
             if (result) {
-                chunkSize += record(submit, transientQueue, writes.at(index), *result);
+                chunkSize += record(submit, transientQueue, processes.at(index), *result);
             }
 
             threadIdx++;
@@ -250,10 +294,10 @@ void Transfer::submit(
 void Transfer::submit(const TransferBatch &batch) {
     ZoneScopedN("Transfer/Submit");
 
-    submit<TransferBatch::BufferWrite>(
-        batch.getInfo().buffers,
-        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferBatch::BufferWrite &write) {
-            ZoneScopedN("Transfer/Mesh");
+    submit<TransferBufferWrite>(
+        batch,
+        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferBufferWrite &write) {
+            ZoneScopedN("Transfer/Buffer");
             vk::BufferMemoryBarrier2 barrier = {
                 .srcStageMask = vk::PipelineStageFlagBits2::eHost,
                 .srcAccessMask = vk::AccessFlagBits2::eHostWrite,
@@ -283,9 +327,65 @@ void Transfer::submit(const TransferBatch &batch) {
             return write.bytes.size();
         });
 
-    submit<TransferBatch::ImageWrite>(
-        batch.getInfo().images,
-        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferBatch::ImageWrite &write) {
+    submit<TransferBufferCopy>(
+        batch,
+        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferBufferCopy &copy) {
+            ZoneScopedN("Transfer/Copy");
+            std::vector<vk::BufferCopy> regions;
+            regions.reserve(copy.regions.size());
+
+            std::vector<vk::BufferMemoryBarrier2> barriers;
+            barriers.reserve(copy.regions.size() * 2);
+
+            for (const auto &region : copy.regions) {
+                regions.emplace_back<vk::BufferCopy>({
+                    .srcOffset = region.srcOffset,
+                    .dstOffset = region.dstOffset,
+                    .size = region.size,
+                });
+
+                barriers.insert(
+                    barriers.end(),
+                    {
+                        vk::BufferMemoryBarrier2{
+                            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                            .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                            .dstAccessMask = vk::AccessFlagBits2::eTransferRead,
+                            .buffer = copy.srcBuffer.getData().buffer,
+                            .offset = region.srcOffset,
+                            .size = region.size,
+                        },
+                        vk::BufferMemoryBarrier2{
+                            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                            .dstStageMask = vk::PipelineStageFlagBits2::eTransfer,
+                            .dstAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                            .buffer = copy.dstBuffer.getData().buffer,
+                            .offset = region.dstOffset,
+                            .size = region.size,
+                        },
+                    });
+            }
+
+            submit.pipelineBarrier2({
+                .dependencyFlags = {},
+                .bufferMemoryBarrierCount = static_cast<std::uint32_t>(barriers.size()),
+                .pBufferMemoryBarriers = barriers.data(),
+            });
+
+            submit.copyBuffer(
+                copy.srcBuffer.getData().buffer,
+                copy.dstBuffer.getData().buffer,
+                regions);
+
+            // Note: technically chunksize is irrelevant here since there is no host copy here.
+            return 0;
+        });
+
+    submit<TransferImageWrite>(
+        batch,
+        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferImageWrite &write) {
             ZoneScopedN("Transfer/Image");
             const Image::Data &imageData = write.image.getData();
             const Image::Info &imageInfo = write.image.getInfo();
@@ -421,9 +521,9 @@ void Transfer::submit(const TransferBatch &batch) {
             return write.bytes.size();
         });
 
-    submit<TransferBatch::ImageFileWrite, ImageFile::Data>(
-        batch.getInfo().imageFiles,
-        [](const TransferBatch::ImageFileWrite &write) -> std::optional<ImageFile::Data> {
+    submit<TransferImageFileWrite, ImageFile::Data>(
+        batch,
+        [](const TransferImageFileWrite &write) -> std::optional<ImageFile::Data> {
             ZoneScopedN("Transfer/ImageFile/Read");
 
             for (const auto &file : write.imageFile.files) {
@@ -438,7 +538,7 @@ void Transfer::submit(const TransferBatch &batch) {
 
             return std::make_optional(imageFile.getData());
         },
-        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferBatch::ImageFileWrite &write, const ImageFile::Data &data) {
+        [](vk::CommandBuffer submit, DeletionQueue &transientQueue, const TransferImageFileWrite &write, const ImageFile::Data &data) {
             ZoneScopedN("Transfer/ImageFile");
 
             for (const auto &file : write.imageFile.files) {
@@ -616,18 +716,5 @@ void Transfer::immediate(const std::function<void(vk::CommandBuffer)> &record) {
 const Transfer::Info Transfer::getInfo() const {
     return m_Info;
 }
-
-template void Transfer::submit<TransferBatch::BufferWrite>(
-    const std::vector<TransferBatch::BufferWrite> &,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::BufferWrite &)>);
-
-template void Transfer::submit<TransferBatch::ImageWrite>(
-    const std::vector<TransferBatch::ImageWrite> &,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::ImageWrite &)>);
-
-template void Transfer::submit<TransferBatch::ImageFileWrite, ImageFile::Data>(
-    const std::vector<TransferBatch::ImageFileWrite> &,
-    std::function<std::optional<ImageFile::Data>(const TransferBatch::ImageFileWrite &)> prepare,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::ImageFileWrite &, const ImageFile::Data &)> record);
 
 } // namespace Physbuzz

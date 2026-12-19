@@ -72,8 +72,18 @@ bool Mesh::write(std::vector<std::byte> &&vertices, std::vector<std::byte> &&ind
 
     std::uint64_t vertexSize = m_Info.vertexCount * sizeof(std::byte) * m_Info.description->getInfo().size;
 
-    success &= batch.add(m_Buffer, std::move(vertices), 0);
-    success &= batch.add(m_Buffer, std::move(indices), vertexSize);
+    success &= batch.add<TransferBufferWrite>({
+        .buffer = m_Buffer,
+        .bytes = std::move(vertices),
+        .offset = 0,
+    });
+
+    success &= batch.add<TransferBufferWrite>({
+        .buffer = m_Buffer,
+        .bytes = std::move(indices),
+        .offset = vertexSize,
+    });
+
 
     return success;
 }

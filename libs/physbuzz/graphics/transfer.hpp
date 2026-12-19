@@ -6,40 +6,53 @@
 
 namespace Physbuzz {
 
+struct TransferBufferCopy {
+    struct Region {
+        std::uint64_t srcOffset;
+        std::uint64_t dstOffset;
+        std::uint64_t size;
+    };
+
+    Buffer srcBuffer;
+    Buffer dstBuffer;
+    std::vector<Region> regions;
+};
+
+struct TransferBufferWrite {
+    Buffer buffer;
+    std::vector<std::byte> bytes;
+    std::uint64_t offset;
+};
+
+struct TransferImageWrite {
+    Image image;
+    std::vector<std::byte> bytes;
+};
+
+struct TransferImageFileWrite {
+    Image image;
+    ImageFile::Info imageFile;
+};
+
+template <typename T>
+concept TransferType = std::same_as<T, TransferBufferCopy> ||
+                       std::same_as<T, TransferBufferWrite> ||
+                       std::same_as<T, TransferImageWrite> ||
+                       std::same_as<T, TransferImageFileWrite>;
+
 class TransferBatch {
   public:
-    struct BufferWrite {
-        Buffer buffer;
-        std::vector<std::byte> bytes;
-        std::uint64_t offset;
-    };
+    template <TransferType T>
+    bool add(T &&transfer);
 
-    struct ImageWrite {
-        Image image;
-        std::vector<std::byte> bytes;
-    };
-
-    struct ImageFileWrite {
-        Image image;
-        ImageFile::Info imageFile;
-    };
-
-    struct Info {
-        std::vector<BufferWrite> buffers;
-        std::vector<ImageWrite> images;
-        std::vector<ImageFileWrite> imageFiles;
-    };
-
-    TransferBatch(const Info &info);
-
-    bool add(const Buffer &buffer, std::vector<std::byte> &&bytes, std::uint64_t offset);
-    bool add(const Image &image, std::vector<std::byte> &&bytes);
-    bool add(const Image &image, const ImageFile::Info &imageFile);
-
-    const Info &getInfo() const;
+    template <TransferType T>
+    const std::vector<T> &get() const;
 
   private:
-    Info m_Info;
+    std::vector<TransferBufferCopy> m_BufferCopies;
+    std::vector<TransferBufferWrite> m_BufferWrites;
+    std::vector<TransferImageWrite> m_ImageWrites;
+    std::vector<TransferImageFileWrite> m_ImageFileWrites;
 };
 
 class Transfer : public System<> {
@@ -63,12 +76,12 @@ class Transfer : public System<> {
 
     template <typename T>
     void submit(
-        const std::vector<T> &writes,
+        const TransferBatch &batch,
         std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const T &)> record);
 
     template <typename T, typename Result>
     void submit(
-        const std::vector<T> &writes,
+        const TransferBatch &batch,
         std::function<std::optional<Result>(const T &)> prepare,
         std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const T &, const Result &)> record);
 
@@ -81,18 +94,5 @@ class Transfer : public System<> {
         vk::Fence immediate = nullptr;
     } m_Fences;
 };
-
-extern template void Transfer::submit<TransferBatch::BufferWrite>(
-    const std::vector<TransferBatch::BufferWrite> &,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::BufferWrite &)>);
-
-extern template void Transfer::submit<TransferBatch::ImageWrite>(
-    const std::vector<TransferBatch::ImageWrite> &,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::ImageWrite &)>);
-
-extern template void Transfer::submit<TransferBatch::ImageFileWrite, ImageFile::Data>(
-    const std::vector<TransferBatch::ImageFileWrite> &,
-    std::function<std::optional<ImageFile::Data>(const TransferBatch::ImageFileWrite &)> prepare,
-    std::function<std::size_t(vk::CommandBuffer, DeletionQueue &, const TransferBatch::ImageFileWrite &, const ImageFile::Data &)> record);
 
 } // namespace Physbuzz
